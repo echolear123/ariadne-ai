@@ -115,6 +115,7 @@ def _load_entities(memory_providers: List, entity_refs: List[str]) -> str:
 
 def _run_tool_loop(state: dict, query: str, skill, memory_entries,
                    entity_context, manifest_context, plan_ctx, on_token,
+                   conversation_id: Optional[str] = None,
                    max_loops: int = 3) -> Tuple[str, dict]:
     """工具循环: 检测 [TOOL:...] 指令，执行后重新生成，最多 max_loops 次"""
     llm_client = state["llm_client"]
@@ -132,9 +133,9 @@ def _run_tool_loop(state: dict, query: str, skill, memory_entries,
 
     def _build_ctx(extra: dict = None) -> str:
         kw = dict(base_kwargs)
-        kw["plan_context"] = session.plan_context_str() if session else ""
+        kw["plan_context"] = session.plan_context_str(conversation_id) if session else ""
         if session:
-            kw["history_context"] = session.get_context()
+            kw["history_context"] = session.get_context(conversation_id)
             if kw["history_context"]:
                 print(f"  [Session] 历史上下文: {len(kw['history_context'])} 字符")
             else:
@@ -150,7 +151,7 @@ def _run_tool_loop(state: dict, query: str, skill, memory_entries,
         if not TOOL_ANY.search(answer):
             break
 
-        tool_result = _execute_tools(state, answer, auditor)
+        tool_result = _execute_tools(state, answer, auditor, conversation_id)
         if not tool_result:
             break
 
@@ -174,7 +175,8 @@ def _run_tool_loop(state: dict, query: str, skill, memory_entries,
     return answer, {}
 
 
-def _execute_tools(state: dict, answer: str, auditor) -> Optional[dict]:
+def _execute_tools(state: dict, answer: str, auditor,
+                   conversation_id: Optional[str] = None) -> Optional[dict]:
     """检测并执行工具指令，返回工具执行结果"""
     pdf_reader = state["pdf_reader"]
     session = state.get("session")
@@ -193,7 +195,7 @@ def _execute_tools(state: dict, answer: str, auditor) -> Optional[dict]:
     m = TOOL_RECALL_TURN.search(answer)
     if m and session:
         turn_id = int(m.group(1))
-        text = session.recall_turn(turn_id)
+        text = session.recall_turn(turn_id, conversation_id)
         if text:
             auditor.log_action("tool_call", {"tool": "recall_turn", "turn_id": turn_id})
             return {"type": "recall_turn", "text": text,
@@ -205,7 +207,7 @@ def _execute_tools(state: dict, answer: str, auditor) -> Optional[dict]:
     m = TOOL_RECALL_RANGE.search(answer)
     if m and session:
         start, end = int(m.group(1)), int(m.group(2))
-        text = session.recall_range(start, end)
+        text = session.recall_range(start, end, conversation_id)
         if text:
             auditor.log_action("tool_call", {"tool": "recall_range", "range": f"{start}-{end}"})
             return {"type": "recall_range", "text": text,
@@ -221,7 +223,7 @@ def _execute_tools(state: dict, answer: str, auditor) -> Optional[dict]:
             action = _json.loads(payload_str)
         except _json.JSONDecodeError:
             return None
-        result = session.update_plan(action)
+        result = session.update_plan(action, conversation_id)
         auditor.log_action("tool_call", {"tool": "update_plan", "result": result.get("ok")})
         if result.get("ok"):
             return {"type": "plan_update"}
@@ -248,7 +250,8 @@ def _execute_tools(state: dict, answer: str, auditor) -> Optional[dict]:
     return None
 
 
-def route_query(state: dict, query: str, on_token=None) -> Tuple[str, dict]:
+def route_query(state: dict, query: str, on_token=None,
+                conversation_id: Optional[str] = None) -> Tuple[str, dict]:
     """主路由: 检索 → 组装 → 回答 (含工具循环)"""
     auditor = state["auditor"]
     skill_provider = state["skill_provider"]
@@ -287,7 +290,7 @@ def route_query(state: dict, query: str, on_token=None) -> Tuple[str, dict]:
         _console("实体加载", round((time.time() - t) * 1000), f"({len(entity_context)} chars)")
 
     # 3. 记忆检索 — LLM 查询重写（所有问题都走完整检索+生成流程）
-    history_str = session.get_context() if session else ""
+    history_str = session.get_context(conversation_id) if session else ""
     t1 = time.time()
 
     # 用 LLM 改写指代追问为自包含问题（无历史则跳过）
@@ -313,14 +316,15 @@ def route_query(state: dict, query: str, on_token=None) -> Tuple[str, dict]:
     # 5. 上下文
     t = time.time()
     manifest_context = build_manifest_context(metadata["fast_memory_dir"])
-    plan_ctx = session.plan_context_str() if session else ""
+    plan_ctx = session.plan_context_str(conversation_id) if session else ""
     _console("manifest+plan", round((time.time() - t) * 1000))
 
     # 6. LLM 生成 (含工具循环)
     t_gen = time.time()
     answer, _ = _run_tool_loop(
         state, query, skill, memory_entries,
-        entity_context, manifest_context, plan_ctx, on_token
+        entity_context, manifest_context, plan_ctx, on_token,
+        conversation_id=conversation_id
     )
     gen_ms = round((time.time() - t_gen) * 1000)
     _console("LLM 生成 (含工具)", gen_ms, f"→ {len(answer)} chars")
@@ -337,7 +341,7 @@ def route_query(state: dict, query: str, on_token=None) -> Tuple[str, dict]:
 
     # 7. 记录历史 (session 替代旧 history)
     if session:
-        session.add_turn(query, answer, meta_dict)
+        session.add_turn(query, answer, meta_dict, conversation_id=conversation_id)
 
     auditor.log_action("response", {
         "query": query,
@@ -421,7 +425,7 @@ def create_router(llm_client,
 
     Returns:
         SimpleNamespace with:
-          - route(query, on_token) -> (answer, meta): 执行查询路由
+          - route(query, on_token, conversation_id) -> (answer, meta): 执行查询路由
           - llm_client: 底层 LLM 客户端 (可复用)
           - _state: 内部状态 (调试用)
     """
@@ -442,7 +446,8 @@ def create_router(llm_client,
     }
 
     return SimpleNamespace(
-        route=lambda query, on_token=None: route_query(state, query, on_token=on_token),
+        route=lambda query, on_token=None, conversation_id=None: route_query(
+            state, query, on_token=on_token, conversation_id=conversation_id),
         llm_client=llm_client,
         # 扩展/调试接口
         _state=state,

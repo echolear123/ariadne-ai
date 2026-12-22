@@ -11,6 +11,7 @@
     print(agent.ask("你的问题"))
 """
 
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional, List
@@ -21,6 +22,7 @@ from openai import OpenAI
 from audit.logger import create_audit_logger
 from memory.fast_memory import create_fast_memory
 from memory.long_memory import create_long_memory
+from memory.notes_memory import create_notes_memory
 from memory.vector_store import create_vector_store
 from skills.loader import create_skill_loader
 from plugins.loader import create_plugin_loader
@@ -30,6 +32,7 @@ from source.source_manifest import create_source_manifest
 from core.session import create_session_manager
 from core.router import create_router
 from core.reviewer import create_reviewer
+from services.version_store import create_version_store
 
 from interfaces.types import DebugCallback, LogCallback
 import config
@@ -96,6 +99,23 @@ def create_agent(*,
         log=_system_log
     )
 
+    # ---- 版本引擎 (内容寻址快照，笔记与画布共用) ----
+    version_store = create_version_store(
+        config.VERSIONS_DIR,
+        log=_system_log
+    )
+
+    # ---- 个人笔记 ----
+    notes = create_notes_memory(
+        config.NOTES_DIR,
+        vector_store,
+        index_meta_path=config.FAST_MEMORY_DIR / "notes_index.json",
+        version_store=version_store,
+        on_debug=on_debug,
+        log=_system_log
+    )
+    notes.sync_index()
+
     # ---- 记忆提供者列表 ----
     memory_providers = [fast_memory, long_memory]
 
@@ -104,6 +124,7 @@ def create_agent(*,
         config.SOURCE_DIR,
         config.DOCS_INDEX_DIR,
         knowledge_base_dir=config.KNOWLEDGE_BASE_DIR,
+        filename_map_path=config.FILENAME_MAP_FILE,
         on_debug=on_debug,
         log=_system_log
     )
@@ -190,8 +211,13 @@ def create_agent(*,
     # 对外接口
     # ================================================================
 
-    # 使用可变容器在闭包间共享 conversation_id
-    _conv = {"user_id": "default", "conversation_id": None}
+    # CLI / 单线程调用方的当前会话按线程隔离，避免并发调用时互相覆盖
+    _conv_local = threading.local()
+
+    def _conv_state() -> dict:
+        if not hasattr(_conv_local, "state"):
+            _conv_local.state = {"user_id": "default", "conversation_id": None}
+        return _conv_local.state
 
     def ask(query: str, user_id: str = "default",
             conversation_id: str = None) -> str:
@@ -200,18 +226,25 @@ def create_agent(*,
         Args:
             query: 用户问题
             user_id: 用户标识 (默认 "default")
-            conversation_id: 指定会话 ID (None 则沿用上一轮的会话)
+            conversation_id: 指定会话 ID (None 则沿用当前线程上一轮的会话)
         """
+        conv = _conv_state()
         if conversation_id is not None:
-            _conv["user_id"] = user_id
-            _conv["conversation_id"] = conversation_id
-        elif _conv["conversation_id"] is None:
-            _conv["user_id"] = user_id
-        info = session.start(user_id=_conv["user_id"], conversation_id=_conv["conversation_id"])
-        _conv["conversation_id"] = info["conversation_id"]  # 首次调用时记录自动生成的 ID
-        answer, meta = router.route(query)
+            conv["user_id"] = user_id
+            conv["conversation_id"] = conversation_id
+        elif conv["conversation_id"] is None or conv["user_id"] != user_id:
+            # 新用户或首次提问时，从干净会话开始
+            conv["user_id"] = user_id
+            conv["conversation_id"] = None
+
+        info = session.start(
+            user_id=conv["user_id"],
+            conversation_id=conv["conversation_id"]
+        )
+        conv["conversation_id"] = info["conversation_id"]
+        answer, meta = router.route(query, conversation_id=info["conversation_id"])
+
         # 后台审查, 不阻塞回答返回
-        import threading
         threading.Thread(
             target=reviewer.review,
             args=(query, answer, meta),
@@ -220,10 +253,10 @@ def create_agent(*,
         return answer
 
     def clear_history():
-        """清空当前会话 (创建新会话)"""
-        _conv["conversation_id"] = None
-        info = session.start(force_new=True)
-        _conv["conversation_id"] = info["conversation_id"]
+        """清空当前线程的会话 (创建新会话)"""
+        conv = _conv_state()
+        info = session.start(user_id=conv["user_id"], force_new=True)
+        conv["conversation_id"] = info["conversation_id"]
 
     def correct(keyword: str, corrected_content: str):
         fast_memory.add_correction(keyword, corrected_content)
@@ -298,7 +331,7 @@ def create_agent(*,
 
     # ---- 文档备注存储 ----
     import json as _json
-    NOTES_PATH = config.FAST_MEMORY_DIR / "docs_index" / "doc_notes.json"
+    NOTES_PATH = config.DOC_NOTES_FILE
 
     def _load_notes() -> dict:
         if NOTES_PATH.exists():
@@ -311,32 +344,41 @@ def create_agent(*,
     def _save_notes(notes: dict):
         NOTES_PATH.write_text(_json.dumps(notes, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    def _find_document(filename: str):
+        """在 source/ 与 knowledge_base/ 中定位文件，返回 (路径, 根目录)"""
+        for base_dir in (config.SOURCE_DIR, config.KNOWLEDGE_BASE_DIR):
+            if not base_dir or not base_dir.exists():
+                continue
+            direct = base_dir / filename
+            if direct.is_file():
+                return direct, base_dir
+            for f in base_dir.rglob(filename):
+                if f.is_file():
+                    return f, base_dir
+        return None, None
+
     def delete_document(filename: str) -> dict:
         """删除文档: 源文件 + 向量条目 + 卡片 + 备注"""
-        fp = config.SOURCE_DIR / filename
-        if not fp.exists():
-            # 也尝试 knowledge_base
-            found = None
-            for f in config.SOURCE_DIR.rglob(filename):
-                found = f
-                break
-            if not found:
-                return {"ok": False, "error": "文件不存在"}
-            fp = found
+        fp, base_dir = _find_document(filename)
+        if fp is None:
+            return {"ok": False, "error": "文件不存在"}
 
         try:
-            # 计算卡片名称
-            import hashlib
-            card_base = filename.replace("/", "_").replace("\\", "_")
+            # 向量库中的 source 是相对根目录的路径（knowledge_base 可能带子目录）
+            source_name = fp.relative_to(base_dir).as_posix()
+
+            # 计算卡片名称（与 doc_reader._write_card 保持一致的命名规则）
+            card_base = source_name.replace("/", "_").replace("\\", "_")
             for ext in (".md", ".pdf", ".docx", ".txt"):
                 if card_base.endswith(ext):
                     card_base = card_base.rsplit(".", 1)[0]
             card_name = card_base + ".md"
             card_source = f"docs_index/{card_name}"
-            card_id = "card_" + hashlib.md5(card_name.encode()).hexdigest()[:16]
 
             # 1. 删除文档切片向量条目
-            n1 = vector_store.delete_by_source(filename)
+            n1 = vector_store.delete_by_source(source_name)
+            if source_name != filename:
+                n1 += vector_store.delete_by_source(filename)
             print(f"  [删除] 文档切片: {n1} 条")
 
             # 2. 删除卡片向量条目（_text_store 中 source 为 docs_index/xxx.md）
@@ -349,9 +391,10 @@ def create_agent(*,
                 card_path.unlink()
                 print(f"  [删除] 卡片文件: {card_name}")
 
-            # 4. 删除备注
+            # 4. 删除备注（兼容前端以文件名/相对路径作为 key 的历史数据）
             notes = _load_notes()
             notes.pop(filename, None)
+            notes.pop(source_name, None)
             _save_notes(notes)
 
             # 5. 删除源文件
@@ -360,8 +403,8 @@ def create_agent(*,
             # 6. 刷新清单
             manifest.refresh()
 
-            _system_log("index", "INFO", f"deleted document: {filename} ({n1} chunks + {n2} cards)")
-            return {"ok": True, "filename": filename, "chunks_deleted": n1, "cards_deleted": n2}
+            _system_log("index", "INFO", f"deleted document: {source_name} ({n1} chunks + {n2} cards)")
+            return {"ok": True, "filename": source_name, "chunks_deleted": n1, "cards_deleted": n2}
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
@@ -381,6 +424,8 @@ def create_agent(*,
         "fast_memory": fast_memory,
         "long_memory": long_memory,
         "vector_store": vector_store,
+        "notes": notes,
+        "versions": version_store,
         "memory_providers": memory_providers,
         "doc_reader": doc_reader,
         "manifest": manifest,
@@ -415,6 +460,8 @@ def create_agent(*,
         pdf_reader=pdf_reader,
         llm_client=llm_client,
         vector_store=vector_store,
+        notes=notes,
+        versions=version_store,
         # 扩展/调试接口
         _state=state,
     )

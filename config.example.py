@@ -43,12 +43,19 @@ SKILLS_DIR        = FAST_MEMORY_DIR / "skills"
 # === 插件 (MCP 协议) ===
 PLUGINS_DIR       = BASE_DIR / "plugins"
 
+# === 画布 / 上传 ===
+CANVASES_DIR      = BASE_DIR / "canvases"
+UPLOADS_DIR       = BASE_DIR / "uploads"
+
+# === 统一版本引擎 (类 Git 内容寻址快照) ===
+VERSIONS_DIR      = BASE_DIR / "versions"
+
 # === 检索参数 ===
 DEFAULT_TOP_K = 5
 MATCH_THRESHOLD = 0.3
 
 # === 会话管理 ===
-SESSIONS_DIR = FAST_MEMORY_DIR / "sessions"       # 对话持久化目录 (保留兼容)
+
 SESSIONS_DB = BASE_DIR / "tech_bureau_sessions.db" # SQLite 会话数据库
 
 # === 摘要参数 ===

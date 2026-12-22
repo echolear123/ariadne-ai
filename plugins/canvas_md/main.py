@@ -5,14 +5,10 @@
 支持: CRUD / 导出 / AI 扩展 / 全局上下文
 """
 
-import json
-import uuid
 import re
-from pathlib import Path
-from datetime import datetime
+import uuid
 
-CANVASES_DIR = Path(__file__).parent.parent.parent / "canvases"
-CANVASES_DIR.mkdir(parents=True, exist_ok=True)
+import services.canvas_store as canvas_store
 
 
 def tool_call(tool_name: str, arguments: dict) -> dict:
@@ -31,6 +27,12 @@ def tool_call(tool_name: str, arguments: dict) -> dict:
         return _get_canvas_context(arguments["canvas_id"])
     elif tool_name == "summarize_cards":
         return _summarize_cards(arguments["canvas_id"])
+    elif tool_name == "get_node":
+        return _get_node(arguments["canvas_id"], arguments["node_id"])
+    elif tool_name == "update_node":
+        return _update_node(arguments)
+    elif tool_name == "delete_node":
+        return _delete_node(arguments["canvas_id"], arguments["node_id"])
     return {"error": f"未知工具: {tool_name}"}
 
 
@@ -39,16 +41,11 @@ def tool_call(tool_name: str, arguments: dict) -> dict:
 # ============================================================
 
 def _load_canvas(canvas_id: str) -> dict:
-    path = CANVASES_DIR / f"{canvas_id}.json"
-    if path.exists():
-        return json.loads(path.read_text(encoding="utf-8"))
-    return {"id": canvas_id, "title": canvas_id, "nodes": [], "edges": [], "created_at": datetime.now().isoformat()}
+    return canvas_store.load_canvas(canvas_id) or canvas_store.empty_canvas(canvas_id)
 
 
 def _save_canvas(data: dict) -> None:
-    data["updated_at"] = datetime.now().isoformat()
-    path = CANVASES_DIR / f"{data['id']}.json"
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    canvas_store.save_canvas(data)
 
 
 # ============================================================
@@ -90,16 +87,82 @@ def _add_node(args: dict) -> dict:
     width = args.get("width", 350)
     height = args.get("height", 250)
 
-    data = _load_canvas(canvas_id)
-    node_id = f"node_{uuid.uuid4().hex[:8]}"
-    node = {
-        "id": node_id, "type": "markdown",
-        "x": x, "y": y, "width": width, "height": height,
-        "data": {"title": title, "content": content},
-    }
-    data["nodes"].append(node)
-    _save_canvas(data)
+    with canvas_store.LOCK:
+        data = _load_canvas(canvas_id)
+        node_id = f"node_{uuid.uuid4().hex[:8]}"
+        node = {
+            "id": node_id, "type": "markdown",
+            "x": x, "y": y, "width": width, "height": height,
+            "data": {"title": title, "content": content},
+        }
+        data["nodes"].append(node)
+        _save_canvas(data)
     return {"status": "ok", "node_id": node_id, "canvas_id": canvas_id}
+
+
+def _find_node(data: dict, node_id: str):
+    return next((n for n in data.get("nodes", []) if n.get("id") == node_id), None)
+
+
+def _node_summary(node: dict) -> dict:
+    nd = node.get("data") or {}
+    return {
+        "id": node.get("id"),
+        "type": node.get("type", "markdown"),
+        "title": nd.get("title", ""),
+        "content": nd.get("content", ""),
+        "x": node.get("x", 0),
+        "y": node.get("y", 0),
+    }
+
+
+def _get_node(canvas_id: str, node_id: str) -> dict:
+    data = _load_canvas(canvas_id)
+    node = _find_node(data, node_id)
+    if not node:
+        return {"error": f"节点不存在: {node_id}"}
+    return {"canvas_id": canvas_id, "node": _node_summary(node)}
+
+
+def _update_node(args: dict) -> dict:
+    """更新单张卡片 (标题/内容/坐标/尺寸)，内容保持 Markdown"""
+    canvas_id = args["canvas_id"]
+    node_id = args["node_id"]
+    with canvas_store.LOCK:
+        data = canvas_store.load_canvas(canvas_id)
+        if data is None:
+            return {"error": f"画布不存在: {canvas_id}"}
+        node = _find_node(data, node_id)
+        if not node:
+            return {"error": f"节点不存在: {node_id}"}
+
+        node.setdefault("data", {})
+        for key in ("title", "content"):
+            if args.get(key) is not None:
+                node["data"][key] = args[key]
+        for key in ("x", "y", "width", "height"):
+            if args.get(key) is not None:
+                node[key] = args[key]
+        _save_canvas(data)
+    return {"status": "ok", "node": _node_summary(node)}
+
+
+def _delete_node(canvas_id: str, node_id: str) -> dict:
+    """删除单张卡片及其相关连线"""
+    with canvas_store.LOCK:
+        data = canvas_store.load_canvas(canvas_id)
+        if data is None:
+            return {"error": f"画布不存在: {canvas_id}"}
+        before = len(data.get("nodes", []))
+        data["nodes"] = [n for n in data.get("nodes", []) if n.get("id") != node_id]
+        if len(data["nodes"]) == before:
+            return {"error": f"节点不存在: {node_id}"}
+        data["edges"] = [
+            e for e in data.get("edges", [])
+            if e.get("source") != node_id and e.get("target") != node_id
+        ]
+        _save_canvas(data)
+    return {"status": "ok", "node_id": node_id}
 
 
 def _add_edge(args: dict) -> dict:
@@ -108,19 +171,20 @@ def _add_edge(args: dict) -> dict:
     target_id = args["target_id"]
     label = args.get("label", "")
 
-    data = _load_canvas(canvas_id)
-    # 验证节点存在
-    node_ids = {n["id"] for n in data["nodes"]}
-    if source_id not in node_ids:
-        return {"error": f"源节点不存在: {source_id}"}
-    if target_id not in node_ids:
-        return {"error": f"目标节点不存在: {target_id}"}
+    with canvas_store.LOCK:
+        data = _load_canvas(canvas_id)
+        # 验证节点存在
+        node_ids = {n["id"] for n in data["nodes"]}
+        if source_id not in node_ids:
+            return {"error": f"源节点不存在: {source_id}"}
+        if target_id not in node_ids:
+            return {"error": f"目标节点不存在: {target_id}"}
 
-    edge_id = f"edge_{uuid.uuid4().hex[:6]}"
-    data.setdefault("edges", []).append({
-        "id": edge_id, "source": source_id, "target": target_id, "label": label
-    })
-    _save_canvas(data)
+        edge_id = f"edge_{uuid.uuid4().hex[:6]}"
+        data.setdefault("edges", []).append({
+            "id": edge_id, "source": source_id, "target": target_id, "label": label
+        })
+        _save_canvas(data)
     return {"status": "ok", "edge_id": edge_id, "canvas_id": canvas_id}
 
 

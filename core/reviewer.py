@@ -7,8 +7,10 @@
 返回 SimpleNamespace 含: review, _state
 """
 
+import hashlib
 import re
 import json
+import threading
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Optional, Dict, List
@@ -27,6 +29,15 @@ EVICT_THRESHOLD = 2
 EVICT_AGE_DAYS = 14
 SCORE_THRESHOLD = 6
 CLUSTER_SIMILARITY = 0.7
+
+# FAQ 文件读写 + 向量增删的串行锁 (review 在后台线程执行)
+_FAQ_LOCK = threading.RLock()
+
+
+def _faq_id_for(query: str) -> str:
+    """由问题文本生成稳定 FAQ ID，写入与淘汰共用同一规则"""
+    digest = hashlib.md5(query.strip().encode("utf-8")).hexdigest()[:12]
+    return f"faq_{digest}"
 
 CHITCHAT_PATTERNS = [
     r'^(你好|hi|hello|hey|嗨|谢谢|thank|再见|bye|ok|好的|嗯|哦)\b',
@@ -152,7 +163,7 @@ def _write_faq(fast_memory, query: str, answer: str, score: int,
     """写入 public_faq.md"""
     faq_file = Path(fast_memory._state["base_dir"]) / "public_faq.md"
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
-    faq_id = f"faq_{int(datetime.now().timestamp())}"
+    faq_id = _faq_id_for(query)
 
     if cluster:
         content = faq_file.read_text(encoding="utf-8")
@@ -236,7 +247,7 @@ def _maybe_evict(fast_memory, state: dict) -> None:
         for block in to_remove_blocks:
             q_match = re.search(r'## Q:\s*(.+?)\n', block)
             if q_match:
-                faq_id = f"faq_{hash(q_match.group(1)) % 100000}"
+                faq_id = _faq_id_for(q_match.group(1))
                 try:
                     long_memory.vector_store.remove_faq(faq_id)
                 except Exception:
@@ -285,17 +296,16 @@ def review_answer(state: dict, query: str, answer: str, meta: dict = None) -> Di
     # 5. LLM 聚类
     cluster_group = _find_cluster(llm_client, fast_memory, query)
 
-    # 6. 写入 FAQ
-    faq_id = _write_faq(fast_memory, query, answer_clean, total, cluster_group, state)
-
-    # 7. 写入 ZVec
+    # 6. 写入 FAQ + ZVec (串行，避免并发写坏文件或重复入库)
     long_memory = state.get("long_memory")
-    if long_memory:
-        long_memory.vector_store.add_faq(
-            faq_id=f"faq_{faq_id}",
-            question=query,
-            answer=answer_clean
-        )
+    with _FAQ_LOCK:
+        faq_id = _write_faq(fast_memory, query, answer_clean, total, cluster_group, state)
+        if long_memory:
+            long_memory.vector_store.add_faq(
+                faq_id=faq_id,
+                question=query,
+                answer=answer_clean
+            )
 
     auditor.log_action("faq_written", {"query": query, "score": total,
                                          "cluster": cluster_group or "new"})

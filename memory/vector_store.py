@@ -10,6 +10,7 @@ import os
 import re
 import json
 import shutil
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import List, Dict
@@ -57,101 +58,88 @@ def _embed(emb_client, embedding_model: str, texts: List[str]) -> List[List[floa
 # 状态操作 - 初始化和打开
 # ============================================================
 
+def _collection_schema(state: dict):
+    """构建统一的 ZVec collection schema"""
+    return zvec.CollectionSchema(
+        name=state["collection_name"],
+        vectors=zvec.VectorSchema("embedding", zvec.DataType.VECTOR_FP32, DIM)
+    )
+
+
+def _discard_unusable_store(state: dict, persist_dir: str) -> bool:
+    """移除不可用的向量库目录，返回是否已清理。
+
+    先用 rename 探测目录是否被其他进程占用: 占用时 rename 会失败，
+    此时保留原目录并返回 False；成功改名后再删除，避免直接删到一半。
+    """
+    if not os.path.exists(persist_dir):
+        return True
+
+    quarantine = f"{persist_dir}.corrupt-{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}"
+    try:
+        os.replace(persist_dir, quarantine)
+    except OSError as e:
+        if state.get("_log"):
+            state["_log"]("vector_store", "ERROR",
+                          f"cannot remove {persist_dir}: {e}")
+        return False
+
+    shutil.rmtree(quarantine, ignore_errors=True)
+    return True
+
+
+def _create_store(state: dict) -> None:
+    """在规范目录上创建全新的 ZVec 数据库，并在有文本缓存时恢复向量"""
+    persist_dir = state["persist_dir"]
+
+    try:
+        state["_collection"] = zvec.create_and_open(
+            path=persist_dir,
+            schema=_collection_schema(state)
+        )
+    except Exception as e:
+        state["_collection"] = None
+        shutil.rmtree(persist_dir, ignore_errors=True)
+        raise RuntimeError(
+            f"无法创建向量库: {persist_dir}。"
+            f"请确认目录可写且没有其他进程占用。原始错误: {e}"
+        ) from e
+
+    _load_text_store(state)
+    if state["_text_store"]:
+        _restore_vectors(state)
+
+
 def _open_or_create(state: dict) -> None:
-    """打开已有 ZVec 数据库，只在数据损坏或首次使用时创建"""
+    """打开规范目录中的 ZVec 数据库；损坏时清理并按 text_store 重建"""
     if state.get("_collection") is not None or not HAS_ZVEC:
         return
 
     persist_dir = state["persist_dir"]
-    manifest = os.path.join(persist_dir, "manifest.0")
 
-    if os.path.exists(manifest):
+    if os.path.exists(persist_dir):
         try:
             state["_collection"] = zvec.open(path=persist_dir)
             _load_text_store(state)
             return
-        except Exception:
+        except Exception as e:
             if state.get("_on_debug"):
-                state["_on_debug"]("vector_store", "open_failed", {"retry": "rebuild"})
+                state["_on_debug"]("vector_store", "open_failed", {"error": str(e)})
+            if not _discard_unusable_store(state, persist_dir):
+                raise RuntimeError(
+                    f"向量库目录无法打开且可能被其他进程占用: {persist_dir}。"
+                    f"请先停止正在运行的服务，或手动清理该目录后重试。"
+                    f"原始错误: {e}"
+                ) from e
 
-    # 全新创建或重建
-    if state.get("_collection"):
-        try:
-            state["_collection"].destroy()
-        except Exception:
-            pass
-        state["_collection"] = None
-    shutil.rmtree(persist_dir, ignore_errors=True)
-
-    # rmtree 可能因文件锁定失败，强制逐文件清理
-    if os.path.exists(persist_dir):
-        for root, dirs, files in os.walk(persist_dir, topdown=False):
-            for f in files:
-                try:
-                    os.chmod(os.path.join(root, f), 0o777)
-                    os.remove(os.path.join(root, f))
-                except Exception:
-                    pass
-            for d in dirs:
-                try:
-                    os.rmdir(os.path.join(root, d))
-                except Exception:
-                    pass
-        try:
-            os.rmdir(persist_dir)
-        except Exception:
-            pass
-
-    # 如果仍无法清理，尝试直接 zvec.open（可能虽损坏但可打开），
-    # 或使用备用目录名避免文件锁定问题
-    attempt_dir = persist_dir
-    if os.path.exists(attempt_dir):
-        try:
-            state["_collection"] = zvec.open(path=attempt_dir)
-            _load_text_store(state)
-            return
-        except Exception:
-            pass
-        # 回退到备用目录，递增 v2/v3/... 直到找到可用的
-        base = str(persist_dir)
-        for suffix_num in range(2, 20):
-            alt = f"{base}_v{suffix_num}"
-            if os.path.exists(alt):
-                try:
-                    state["_collection"] = zvec.open(path=alt)
-                    _load_text_store(state)
-                    state["persist_dir"] = alt
-                    return
-                except Exception:
-                    shutil.rmtree(alt, ignore_errors=True)
-            if not os.path.exists(alt):
-                attempt_dir = alt
-                break
-        else:
-            raise RuntimeError(
-                f"无法创建向量库目录 (v2~v19 均被占用): {base}。"
-                f"请手动清理 tech_bureau_zvec* 目录后重试。"
-            )
-
-    state["_collection"] = zvec.create_and_open(
-        path=attempt_dir,
-        schema=zvec.CollectionSchema(
-            name=state["collection_name"],
-            vectors=zvec.VectorSchema("embedding", zvec.DataType.VECTOR_FP32, DIM)
-        )
-    )
-    # 如果用了备用目录，更新 persist_dir
-    if attempt_dir != str(persist_dir):
-        state["persist_dir"] = attempt_dir
-    _load_text_store(state)
-    if state["_text_store"]:
-        _restore_vectors(state)
+    _create_store(state)
 
 
 def rebuild_store(state: dict) -> None:
     """销毁旧库，准备全量重新索引"""
     if not HAS_ZVEC:
         return
+
     persist_dir = state["persist_dir"]
     if state.get("_collection"):
         try:
@@ -159,15 +147,17 @@ def rebuild_store(state: dict) -> None:
         except Exception:
             pass
         state["_collection"] = None
-    state["_text_store"] = {}
-    shutil.rmtree(persist_dir, ignore_errors=True)
-    state["_collection"] = zvec.create_and_open(
-        path=persist_dir,
-        schema=zvec.CollectionSchema(
-            name=state["collection_name"],
-            vectors=zvec.VectorSchema("embedding", zvec.DataType.VECTOR_FP32, DIM)
+
+    if not _discard_unusable_store(state, persist_dir):
+        raise RuntimeError(
+            f"无法重建向量库，目录被占用: {persist_dir}。"
+            f"请先停止正在运行的服务后重试。"
         )
-    )
+
+    # 目录清理成功后再清空文本缓存，避免重建失败时丢失可恢复的数据
+    state["_text_store"] = {}
+    _save_text_store(state)
+    _create_store(state)
 
     if state.get("_on_debug"):
         state["_on_debug"]("vector_store", "rebuild", {})
@@ -433,7 +423,11 @@ def delete_entry(state: dict, doc_id: str) -> bool:
 def count_docs(state: dict) -> int:
     if HAS_ZVEC and state.get("_collection"):
         try:
-            return state["_collection"].stats.row_count
+            stats = state["_collection"].stats
+            for attr in ("doc_count", "row_count"):
+                value = getattr(stats, attr, None)
+                if value is not None:
+                    return int(value)
         except Exception:
             pass
     return len(state.get("_text_store", {}))

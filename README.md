@@ -42,7 +42,8 @@ Ariadne 采用 **Fusion Pixel 10px Monospaced** 像素字体与复古位图美�
 
 ### 2. � 主对话界面 (`main.png`)
 *   **像素风排版**：Fusion Pixel 像素字体 + 粗边框分栏布局，左栏为对话历史与知识库，主区域为流式 AI 对话。
-*   **协同工作流**：插件库、Markdown 画布、知识库管理集成在顶部工具栏，无需页面跳转。
+*   **协同工作流**：插件库、Markdown 画布、个人笔记、知识库管理集成在顶部工具栏，无需页面跳转。
+*   **个人笔记系统**：Markdown 存储、自动保存、历史版本、全文+语义搜索、标签筛选、文件夹归类、图片粘贴、相关笔记推荐、`[[双向链接]]`、问答一键存为笔记。
 
 <p align="center">
   <img src="main-v2.png" alt="Ariadne Main Chat - Pixel Art UI" width="80%" style="border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.15);" />
@@ -50,6 +51,8 @@ Ariadne 采用 **Fusion Pixel 10px Monospaced** 像素字体与复古位图美�
 
 ### 3. 🗂️ Markdown 画布与知识卡片 (`knowledge.png`)
 *   **像素实体**：知识卡片采用粗边框 + 硬阴影的经典像素风格，卡片间可拖拽连线，构建可视化知识图谱。
+*   **卡片即 Markdown**：每张卡片的标题与正文都是标准 Markdown，可预览/编辑源码、复制、导出 `.md`、存为个人笔记。
+*   **单卡片 AI**：单击卡片打开右侧卡片面板，可对单张卡片提问，或让 AI 扩写、精简、续写、提炼要点、起标题，结果可替换或追加回卡片。
 *   **绘图工具**：内置画笔、矩形、圆形、箭头等标注工具，所有元素共享统一的像素美学体系。
 
 <p align="center">
@@ -103,24 +106,41 @@ Ariadne 拒绝堆砌无意义的工程复杂性。它的每一个组件都如同
 
 ```text
 ariadne/
+├── app.py                  # Flask 入口：注册蓝图 + 静态资源 + SPA fallback
+├── api/                    # Web API 蓝图 (按领域拆分)
+│   ├── deps.py             # Agent 懒加载单例
+│   ├── auth.py             # 登录
+│   ├── chat.py             # 会话 + SSE 聊天
+│   ├── canvas.py           # 画布 CRUD + 单卡片 AI
+│   ├── notes.py            # 个人笔记
+│   ├── documents.py        # 文档上传/下载/删除 + 图片上传
+│   └── system.py           # 插件、审计、向量库管理
+├── services/               # 跨模块共享服务
+│   ├── canvas_store.py     # 画布唯一读写入口 (原子写 + 锁)
+│   └── version_store.py    # 统一版本引擎：内容寻址快照 / 提交链 / diff
 ├── core/               
 │   ├── agent.py            # 主代理：红线的提灯人，负责协调全局
 │   ├── router.py           # 意图路由器：识别任务分流，拒绝大炮打蚊子
 │   ├── reviewer.py         # 审校机制：后台纠偏，斩断一切无端幻觉
 │   ├── context_builder.py  # 上下文组装：将记忆碎片缝合成最舒适的阅读格式
-│   └── history.py          # 记忆轨：记录你与系统的每一次呼吸和交互
+│   └── session.py          # 会话与计划：多轮对话、摘要压缩、任务步骤
 ├── memory/             
 │   ├── fast_memory.py      # 短期记忆：聚焦于眼前的草稿纸
 │   ├── long_memory.py      # 长期记忆：负责将远处的星群（向量）归位
+│   ├── notes_memory.py     # 个人笔记：Markdown 为唯一数据源，增量写入索引
 │   └── vector_store.py     # 向量基座：知识持久化的物理温床
+├── notes/                  # 个人笔记目录 (Markdown + frontmatter，可直接用编辑器管理)
 ├── plugins/            
 │   ├── calculator/         # 精准计算：涉及数字，绝不用感性的大模型猜测
-│   ├── canvas_md/          # 画布白板：将文字转化为可视化的 Markdown 渲染
+│   ├── canvas_md/          # 画布白板：卡片 Markdown 渲染 + 单卡片 AI + 节点工具
 │   └── doc_stats/          # 文档度量：一秒看透上传文档的字数与结构
 ├── tools/              
 │   └── pdf_page_reader.py  # 解析利刃：干净利落地剖开 PDF，提取最纯粹的文本
+├── tests/                  # unittest/pytest 回归测试 (笔记/画布/FAQ)
 └── frontend/           
     └── src/                # 像素风 (Fusion Pixel) 前端面板 (React + Vite)
+        ├── pages/canvas/   # 画布样式 / 绘图工具 / 单卡片面板
+        └── markdown/       # Markdown 排版渲染引擎 (chat/note/card 三套变体)
 ```
 
 ## 🎨 Design System | 像素设计系统
@@ -172,7 +192,7 @@ npm install
 npm run dev
 ```
 
-前端开发服务器默认运行在 **http://localhost:5173**，会自动代理 API 请求到后端 7860 端口。
+前端开发服务器默认运行在 **http://localhost:3000**，会自动代理 API 请求到后端 7860 端口。
 
 ### .env 配置说明
 

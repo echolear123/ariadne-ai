@@ -90,6 +90,48 @@
         },
         "required": ["canvas_id"]
       }
+    },
+    {
+      "name": "get_node",
+      "description": "读取单张卡片的完整 Markdown 内容",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {"type": "string", "description": "画布 ID"},
+          "node_id": {"type": "string", "description": "卡片节点 ID"}
+        },
+        "required": ["canvas_id", "node_id"]
+      }
+    },
+    {
+      "name": "update_node",
+      "description": "修改单张卡片的标题或 Markdown 正文 (用户要求改某张卡片时使用)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {"type": "string", "description": "画布 ID"},
+          "node_id": {"type": "string", "description": "卡片节点 ID"},
+          "title": {"type": "string", "description": "新的卡片标题 (可选)"},
+          "content": {"type": "string", "description": "新的 Markdown 正文 (可选)"},
+          "x": {"type": "number", "description": "X 坐标 (可选)"},
+          "y": {"type": "number", "description": "Y 坐标 (可选)"},
+          "width": {"type": "number", "description": "宽度 (可选)"},
+          "height": {"type": "number", "description": "高度 (可选)"}
+        },
+        "required": ["canvas_id", "node_id"]
+      }
+    },
+    {
+      "name": "delete_node",
+      "description": "删除单张卡片及其相关连线",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canvas_id": {"type": "string", "description": "画布 ID"},
+          "node_id": {"type": "string", "description": "卡片节点 ID"}
+        },
+        "required": ["canvas_id", "node_id"]
+      }
     }
   ]
 }

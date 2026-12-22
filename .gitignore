@@ -47,8 +47,16 @@ frontend/dist/
 .DS_Store
 Thumbs.db
 
+# Personal notes (user content)
+notes/
+notes_history/
+fast_memory/notes_index.json
+
 # Canvas data (user content)
 canvases/
+
+# Version snapshots (user content)
+versions/
 
 # Source documents (user content)
 source/*
@@ -63,6 +71,9 @@ fast_memory/corrections.md
 fast_memory/public_faq.md
 fast_memory/source_manifest.md
 fast_memory/sessions/
+fast_memory/notes_index.json
+fast_memory/doc_notes.json
+fast_memory/filename_map.json
 
 # Session DB
 tech_bureau_sessions.db

@@ -57,6 +57,73 @@ export async function deleteCanvas(canvasId) {
   await fetch(`${API_BASE}/canvas/${canvasId}`, { method: 'DELETE', headers: authHeaders() })
 }
 
+export async function updateCanvas(canvasId, data) {
+  const res = await fetch(`${API_BASE}/canvas/${encodeURIComponent(canvasId)}`, {
+    method: 'PUT', headers: authHeaders(), body: JSON.stringify(data)
+  })
+  if (!res.ok) throw new Error('保存画布失败')
+  return res.json()
+}
+
+export async function cardAI(canvasId, nodeId, action, instruction = '') {
+  const res = await fetch(`${API_BASE}/canvas/${encodeURIComponent(canvasId)}/card/${encodeURIComponent(nodeId)}/ai`, {
+    method: 'POST', headers: authHeaders(),
+    body: JSON.stringify({ action, instruction })
+  })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || 'AI 操作失败')
+  return data
+}
+
+// ============================================================
+// 统一版本 API (笔记 + 画布)
+// ============================================================
+
+function versionPath(targetType, targetId) {
+  return `${API_BASE}/versions/${encodeURIComponent(targetType)}/${encodeURIComponent(targetId)}`
+}
+
+export async function listVersions(targetType, targetId, limit = 60) {
+  const res = await fetch(`${versionPath(targetType, targetId)}?limit=${limit}`, { headers: authHeaders() })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || '读取版本失败')
+  return data
+}
+
+export async function getVersionSnapshot(targetType, targetId, commitId) {
+  const res = await fetch(`${versionPath(targetType, targetId)}/commits/${encodeURIComponent(commitId)}`, { headers: authHeaders() })
+  if (!res.ok) return null
+  return res.json()
+}
+
+export async function diffVersions(targetType, targetId, fromId = '', toId = '') {
+  const params = new URLSearchParams()
+  if (fromId) params.set('from', fromId)
+  if (toId) params.set('to', toId)
+  const res = await fetch(`${versionPath(targetType, targetId)}/diff?${params.toString()}`, { headers: authHeaders() })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || '对比版本失败')
+  return data
+}
+
+export async function rollbackVersion(targetType, targetId, commitId) {
+  const res = await fetch(`${versionPath(targetType, targetId)}/rollback`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify({ commit_id: commitId })
+  })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || '回滚失败')
+  return data
+}
+
+export async function commitVersion(targetType, targetId, message = '手动快照') {
+  const res = await fetch(`${versionPath(targetType, targetId)}/commit`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify({ message })
+  })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || '创建快照失败')
+  return data
+}
+
 export async function getConversation(conversationId) {
   const res = await fetch(`${API_BASE}/conversation/${conversationId}`, { headers: authHeaders() })
   if (!res.ok) return null
@@ -191,6 +258,114 @@ export async function updateDocumentNotes(filename, notes) {
 
 export function getDownloadUrl(filename) {
   return `${API_BASE}/document/${encodeURIComponent(filename)}/download`
+}
+
+// ============================================================
+// 个人笔记 API
+// ============================================================
+
+export async function listNotes(query = '', tag = '', folder = '') {
+  const params = new URLSearchParams()
+  if (query) params.set('q', query)
+  if (tag) params.set('tag', tag)
+  if (folder) params.set('folder', folder)
+  const qs = params.toString()
+  const res = await fetch(`${API_BASE}/notes${qs ? `?${qs}` : ''}`, { headers: authHeaders() })
+  if (!res.ok) return []
+  return res.json()
+}
+
+export async function searchNotes(query, tag = '', limit = 20) {
+  const params = new URLSearchParams()
+  params.set('q', query)
+  if (tag) params.set('tag', tag)
+  params.set('limit', String(limit))
+  const res = await fetch(`${API_BASE}/notes/search?${params.toString()}`, { headers: authHeaders() })
+  if (!res.ok) return []
+  return res.json()
+}
+
+export async function listNoteTags() {
+  const res = await fetch(`${API_BASE}/notes/tags`, { headers: authHeaders() })
+  if (!res.ok) return []
+  return res.json()
+}
+
+export async function listNoteVersions(noteId) {
+  const res = await fetch(`${API_BASE}/notes/${encodeURIComponent(noteId)}/versions`, { headers: authHeaders() })
+  if (!res.ok) return []
+  return res.json()
+}
+
+export async function getNoteVersion(noteId, version) {
+  const res = await fetch(`${API_BASE}/notes/${encodeURIComponent(noteId)}/versions/${encodeURIComponent(version)}`, { headers: authHeaders() })
+  if (!res.ok) return null
+  return res.json()
+}
+
+export async function restoreNoteVersion(noteId, version) {
+  const res = await fetch(`${API_BASE}/notes/${encodeURIComponent(noteId)}/restore`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify({ version })
+  })
+  const result = await res.json()
+  if (!res.ok) throw new Error(result.error || '恢复版本失败')
+  return result
+}
+
+export async function getNoteRelations(noteId) {
+  const res = await fetch(`${API_BASE}/notes/${encodeURIComponent(noteId)}/related`, { headers: authHeaders() })
+  if (!res.ok) return { related: [], backlinks: [] }
+  return res.json()
+}
+
+export async function getNote(noteId) {
+  const res = await fetch(`${API_BASE}/notes/${encodeURIComponent(noteId)}`, { headers: authHeaders() })
+  if (!res.ok) return null
+  return res.json()
+}
+
+export async function createNote(data) {
+  const res = await fetch(`${API_BASE}/notes`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify(data)
+  })
+  const result = await res.json()
+  if (!res.ok) throw new Error(result.error || '创建笔记失败')
+  return result
+}
+
+export async function updateNote(noteId, data) {
+  const res = await fetch(`${API_BASE}/notes/${encodeURIComponent(noteId)}`, {
+    method: 'PUT', headers: authHeaders(), body: JSON.stringify(data)
+  })
+  const result = await res.json()
+  if (!res.ok) throw new Error(result.error || '更新笔记失败')
+  return result
+}
+
+export async function deleteNote(noteId) {
+  const res = await fetch(`${API_BASE}/notes/${encodeURIComponent(noteId)}`, {
+    method: 'DELETE', headers: authHeaders()
+  })
+  if (!res.ok) throw new Error('删除笔记失败')
+  return res.json()
+}
+
+export async function saveAnswerAsNote(question, answer) {
+  const res = await fetch(`${API_BASE}/notes/from-answer`, {
+    method: 'POST', headers: authHeaders(),
+    body: JSON.stringify({ question, answer })
+  })
+  const result = await res.json()
+  if (!res.ok) throw new Error(result.error || '保存笔记失败')
+  return result
+}
+
+export async function reindexNotes() {
+  const res = await fetch(`${API_BASE}/notes/reindex`, {
+    method: 'POST', headers: authHeaders()
+  })
+  if (!res.ok) throw new Error('同步笔记索引失败')
+  return res.json()
 }
 
 // ============================================================

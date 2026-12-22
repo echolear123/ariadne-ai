@@ -1,84 +1,11 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { useState, useEffect, useRef } from 'react'
 import { uploadImage, createImageNode, calcViewportCenter, uploadAndCreateNode, verifyImageAccessible, markdownImageSyntax } from '../imageManager'
-import { sendMessage, getConversation } from '../api.js'
-
-const API_BASE = '/api'
-
-function authHeaders() {
-  const userId = localStorage.getItem('user_id') || 'default'
-  return { 'Content-Type': 'application/json', 'X-User-Id': userId }
-}
-
-const DRAW_COLORS = ['#ef4444','#f97316','#eab308','#22c55e','#3b82f6','#8b5cf6','#ec4899','#ffffff']
-const STROKE_WIDTHS = [{ label: '细', value: 1.5 },{ label: '中', value: 3 },{ label: '粗', value: 5 }]
-
-// 判断点击坐标是否在某个 drawing 的包围盒内
-function hitTestDrawing(d, cx, cy) {
-  const pad = 8
-  switch (d.type) {
-    case 'rect': {
-      return cx >= d.x - pad && cx <= d.x + d.width + pad && cy >= d.y - pad && cy <= d.y + d.height + pad
-    }
-    case 'circle': {
-      const ecx = d.x + d.width / 2, ecy = d.y + d.height / 2
-      const rx = d.width / 2 + pad, ry = d.height / 2 + pad
-      if (rx <= 0 || ry <= 0) return false
-      return ((cx - ecx) ** 2) / (rx ** 2) + ((cy - ecy) ** 2) / (ry ** 2) <= 1
-    }
-    case 'arrow': {
-      // 线段距离判断
-      const dx = d.x2 - d.x1, dy = d.y2 - d.y1
-      const len2 = dx * dx + dy * dy
-      if (len2 === 0) return Math.hypot(cx - d.x1, cy - d.y1) < pad
-      let t = ((cx - d.x1) * dx + (cy - d.y1) * dy) / len2
-      t = Math.max(0, Math.min(1, t))
-      const px = d.x1 + t * dx, py = d.y1 + t * dy
-      return Math.hypot(cx - px, cy - py) < pad + 4
-    }
-    case 'pen': {
-      if (!d.points || d.points.length < 2) return false
-      for (let i = 1; i < d.points.length; i++) {
-        const p1 = d.points[i - 1], p2 = d.points[i]
-        const dx = p2.x - p1.x, dy = p2.y - p1.y
-        const len2 = dx * dx + dy * dy
-        let t = len2 === 0 ? 0 : ((cx - p1.x) * dx + (cy - p1.y) * dy) / len2
-        t = Math.max(0, Math.min(1, t))
-        const px = p1.x + t * dx, py = p1.y + t * dy
-        if (Math.hypot(cx - px, cy - py) < pad + d.strokeWidth) return true
-      }
-      return false
-    }
-    default: return false
-  }
-}
-
-// 获取 drawing 的包围盒中心
-function drawingCenter(d) {
-  switch (d.type) {
-    case 'rect': return { x: d.x + d.width / 2, y: d.y + d.height / 2 }
-    case 'circle': return { x: d.x + d.width / 2, y: d.y + d.height / 2 }
-    case 'arrow': return { x: (d.x1 + d.x2) / 2, y: (d.y1 + d.y2) / 2 }
-    case 'pen': {
-      if (!d.points || d.points.length === 0) return { x: 0, y: 0 }
-      const sum = d.points.reduce((a, p) => ({ x: a.x + p.x, y: a.y + p.y }), { x: 0, y: 0 })
-      return { x: sum.x / d.points.length, y: sum.y / d.points.length }
-    }
-    default: return { x: 0, y: 0 }
-  }
-}
-
-// 平移 drawing
-function moveDrawing(d, dx, dy) {
-  switch (d.type) {
-    case 'rect': return { ...d, x: d.x + dx, y: d.y + dy }
-    case 'circle': return { ...d, x: d.x + dx, y: d.y + dy }
-    case 'arrow': return { ...d, x1: d.x1 + dx, y1: d.y1 + dy, x2: d.x2 + dx, y2: d.y2 + dy }
-    case 'pen': return { ...d, points: d.points.map(p => ({ x: p.x + dx, y: p.y + dy })) }
-    default: return d
-  }
-}
+import { sendMessage, getConversation, cardAI, createNote, getCanvas, updateCanvas, callPlugin } from '../api.js'
+import { DRAW_COLORS, STROKE_WIDTHS, hitTestDrawing, drawingCenter, moveDrawing } from './canvas/drawing'
+import { styles, tbBtn, tbInfo, actionBtn, toolBtn } from './canvas/canvasStyles'
+import CardPanel from './canvas/CardPanel'
+import MarkdownEngine from '../markdown/MarkdownEngine.jsx'
+import VersionPanel from '../components/VersionPanel.jsx'
 
 // ================================================================
 // CanvasPage - Markdown 画布主组件（含绘图/标注/图片）
@@ -120,6 +47,14 @@ export default function CanvasPage({ canvasId, onBack }) {
   const aiStreamingRef = useRef('')
   const aiConvIdRef = useRef(null)  // 画布对应的 AI 对话 ID
 
+  // 单卡片面板（Markdown 卡片管理与 AI 操作）
+  const [cardDraft, setCardDraft] = useState({ title: '', content: '' })
+  const [cardPreview, setCardPreview] = useState(true)
+  const [cardInput, setCardInput] = useState('')
+  const [cardAIState, setCardAIState] = useState(null)  // { loading, action, content, error }
+  const [cardNotice, setCardNotice] = useState('')
+  const [showHistory, setShowHistory] = useState(false)
+
   // 总结弹窗
   const [showSummary, setShowSummary] = useState(false)
   const [summaryContent, setSummaryContent] = useState('')
@@ -137,30 +72,65 @@ export default function CanvasPage({ canvasId, onBack }) {
 
   const imageInputRef = useRef(null)
   const embedImageInputRef = useRef(null)
+  const saveTimer = useRef(null)
+  const unsavedCanvasRef = useRef(null)
+  const saveChainRef = useRef(Promise.resolve())
 
   // --- Load / Save ---
   async function loadCanvas() {
     try {
-      const res = await fetch(`${API_BASE}/canvas/${canvasId}`, { headers: authHeaders() })
-      const data = await res.json()
-      if (!data.drawings) data.drawings = []
-      if (data.nodes) data.nodes.forEach(n => { if (!n.type) n.type = 'markdown' })
-      setCanvas(data)
+      const data = await getCanvas(canvasId)
+      if (data) {
+        if (!data.drawings) data.drawings = []
+        if (data.nodes) data.nodes.forEach(n => { if (!n.type) n.type = 'markdown' })
+        setCanvas(data)
+        canvasStateRef.current = data
+      }
     } catch (e) { /* */ }
     setLoading(false)
   }
 
-  useEffect(() => { loadCanvas() }, [canvasId])
+  useEffect(() => {
+    loadCanvas()
+    return () => { flushCanvasSave() }
+  }, [canvasId])
 
-  async function saveCanvas(data) {
+  // 画布保存防抖：本地状态立即更新，网络写入与版本快照合并发送
+  async function flushCanvasSave() {
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current)
+      saveTimer.current = null
+    }
+    const data = unsavedCanvasRef.current
+    if (!data) return
+    unsavedCanvasRef.current = null
+    saveChainRef.current = saveChainRef.current
+      .then(() => updateCanvas(canvasId, data))
+      .catch(() => {})
+    await saveChainRef.current
+  }
+
+  function saveCanvas(data) {
     setCanvas(data)
     canvasStateRef.current = data
-    try {
-      await fetch(`${API_BASE}/canvas/${canvasId}`, {
-        method: 'PUT', headers: authHeaders(), body: JSON.stringify(data)
-      })
-    } catch (e) { /* */ }
+    unsavedCanvasRef.current = data
+    if (saveTimer.current) clearTimeout(saveTimer.current)
+    saveTimer.current = setTimeout(() => { flushCanvasSave() }, 350)
   }
+
+  // 选中卡片时同步面板草稿（不依赖 canvas，避免拖动/保存时把正在编辑的内容刷掉）
+  useEffect(() => {
+    const node = canvasStateRef.current.nodes.find(n => n.id === selectedNode)
+    if (!node || node.type === 'image') {
+      setCardDraft({ title: '', content: '' })
+    } else {
+      setCardDraft({ title: node.data?.title || '', content: node.data?.content || '' })
+    }
+    setCardAIState(null)
+    setCardInput('')
+    setCardNotice('')
+    setCardPreview(true)
+  }, [selectedNode])
 
   // --- Node CRUD ---
   function addNode() {
@@ -196,6 +166,9 @@ export default function CanvasPage({ canvasId, onBack }) {
   function saveEdit() {
     if (!editingNode) return
     updateNode(editingNode, { data: { title: editTitle, content: editContent } })
+    if (editingNode === selectedNode) {
+      setCardDraft({ title: editTitle, content: editContent })
+    }
     setEditingNode(null)
   }
 
@@ -308,10 +281,14 @@ export default function CanvasPage({ canvasId, onBack }) {
   // --- Mouse Handlers ---
   function onNodeMouseDown(e, nodeId) {
     if (activeTool !== 'select' && activeTool !== 'eraser') return
-    if (e.button === 2) { setSelectedNode(nodeId); return }
-    if (e.target.closest('[data-action]') || e.target.tagName === 'TEXTAREA') return
+    if (e.button === 2) { setSelectedNode(nodeId); setShowAI(false); return }
+    if (e.target.closest('[data-action]') || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return
     e.stopPropagation()
     if (activeTool === 'eraser') return // 橡皮擦不作用于卡片
+    // 单击卡片即打开卡片面板（AI 提问 + 管理）
+    setSelectedNode(nodeId)
+    setSelectedEdge(null)
+    setShowAI(false)
     setDragNode(nodeId)
     dragOffset.current = { x: e.clientX, y: e.clientY }
   }
@@ -596,19 +573,140 @@ export default function CanvasPage({ canvasId, onBack }) {
   // --- 总结卡片 ---
   async function summarizeCards() {
     try {
-      const res = await fetch(`${API_BASE}/plugins/canvas_md/summarize_cards`, {
-        method: 'POST', headers: authHeaders(),
-        body: JSON.stringify({ canvas_id: canvasId })
-      })
-      const r = await res.json()
+      const r = await callPlugin('canvas_md', 'summarize_cards', { canvas_id: canvasId })
       if (r.content) {
         const data = JSON.parse(r.content[0].text)
         setSummaryContent(data.summary)
         setShowSummary(true)
+      } else if (r.error) {
+        throw new Error(r.error)
       }
     } catch (e) {
       setSummaryContent('总结失败: ' + e.message)
       setShowSummary(true)
+    }
+  }
+
+  // --- 单卡片: AI 提问 + 管理 ---
+  function currentCardNode() {
+    const node = canvasStateRef.current.nodes.find(n => n.id === selectedNode)
+    return node && node.type !== 'image' ? node : null
+  }
+
+  async function runCardAI(action, instruction = '') {
+    const node = currentCardNode()
+    if (!node) return
+    if (action === 'edit' && !instruction.trim()) return
+    setCardAIState({ loading: true, action, content: '', error: '' })
+    setCardNotice('')
+    try {
+      const r = await cardAI(canvasId, node.id, action, instruction)
+      setCardAIState({ loading: false, action, content: r.content, error: '' })
+    } catch (e) {
+      setCardAIState({ loading: false, action, content: '', error: e.message })
+    }
+  }
+
+  function askCardAI() {
+    const q = cardInput.trim()
+    if (!q) return
+    setCardInput('')
+    runCardAI('ask', q)
+  }
+
+  function editCardAI() {
+    const q = cardInput.trim()
+    if (!q) return
+    setCardInput('')
+    runCardAI('edit', q)
+  }
+
+  function saveCardDraft() {
+    const node = currentCardNode()
+    if (!node) return
+    updateNode(node.id, {
+      data: { ...node.data, title: cardDraft.title || '未命名卡片', content: cardDraft.content },
+    })
+    setCardNotice('已保存')
+  }
+
+  function applyCardAIResult(mode = 'replace') {
+    const node = currentCardNode()
+    if (!node || !cardAIState?.content) return
+    if (cardAIState.action === 'title') {
+      updateNode(node.id, { data: { ...node.data, title: cardAIState.content } })
+      setCardDraft(d => ({ ...d, title: cardAIState.content }))
+      setCardNotice('标题已更新')
+      return
+    }
+    if (mode === 'append') {
+      appendAIOutputToCard()
+      return
+    }
+    updateNode(node.id, { data: { ...node.data, content: cardAIState.content } })
+    setCardDraft(d => ({ ...d, content: cardAIState.content }))
+    setCardPreview(true)
+    setCardNotice('已替换卡片内容')
+  }
+
+  function appendAIOutputToCard() {
+    const node = currentCardNode()
+    if (!node || !cardAIState?.content) return
+    const base = (node.data?.content || '').trimEnd()
+    const next = base ? `${base}\n\n${cardAIState.content}` : cardAIState.content
+    updateNode(node.id, { data: { ...node.data, content: next } })
+    setCardDraft(d => ({ ...d, content: next }))
+    setCardPreview(true)
+    setCardNotice('已追加到卡片')
+  }
+
+  function duplicateCard() {
+    const node = currentCardNode()
+    if (!node) return
+    const id = 'n_' + Date.now().toString(36)
+    const copy = {
+      ...node, id,
+      x: node.x + 40, y: node.y + 40,
+      data: { ...(node.data || {}) },
+    }
+    saveCanvas({ ...canvas, nodes: [...canvas.nodes, copy] })
+    setSelectedNode(id)
+  }
+
+  function copyCardMarkdown() {
+    const node = currentCardNode()
+    if (!node) return
+    navigator.clipboard.writeText(node.data?.content || '')
+    setCardNotice('已复制 Markdown')
+  }
+
+  function exportCardMarkdown() {
+    const node = currentCardNode()
+    if (!node) return
+    const title = node.data?.title || '卡片'
+    const safe = title.replace(/[\\/:*?"<>|]/g, '_')
+    const md = `# ${title}\n\n${node.data?.content || ''}\n`
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${safe}.md`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
+
+  async function saveCardAsNote() {
+    const node = currentCardNode()
+    if (!node) return
+    try {
+      await createNote({
+        title: node.data?.title || '卡片',
+        content: node.data?.content || '',
+        tags: ['画布'],
+      })
+      setCardNotice('已存为个人笔记')
+    } catch (e) {
+      setCardNotice('存为笔记失败: ' + e.message)
     }
   }
 
@@ -628,6 +726,10 @@ export default function CanvasPage({ canvasId, onBack }) {
   // --- Keyboard ---
   useEffect(() => {
     function key(e) {
+      const tag = e.target?.tagName
+      const inField = tag === 'INPUT' || tag === 'TEXTAREA' || e.target?.isContentEditable
+      if (e.key === 'Escape') { setSelectedNode(null); setSelectedEdge(null); setEditingNode(null); setActiveTool('select'); setSelectedDrawing(null); setCurrentDrawing(null); currentDrawingRef.current = null }
+      if (inField) return
       if (e.key === 'Delete') {
         if (selectedNode && editingNode !== selectedNode) {
           deleteNode(selectedNode)
@@ -720,30 +822,10 @@ export default function CanvasPage({ canvasId, onBack }) {
 
   return (
     <div style={styles.container}>
-      <style>{`
-        .canvas-md h1 { font-size: 15px; font-weight: 700; color: #0f3d2a; margin: 6px 0; }
-        .canvas-md h2 { font-size: 13px; font-weight: 600; color: #0f3d2a; margin: 5px 0; border-bottom: 2px solid #bce1ce; padding-bottom: 3px; }
-        .canvas-md h3 { font-size: 12px; font-weight: 600; color: #0f3d2a; margin: 4px 0; }
-        .canvas-md p { margin: 3px 0; color: #0f3d2a; }
-        .canvas-md ul, .canvas-md ol { padding-left: 16px; margin: 3px 0; }
-        .canvas-md li { margin: 1px 0; color: #0f3d2a; }
-        .canvas-md code { background: #eaf6f0; color: #dc2626; padding: 1px 5px; border-radius: 3px; font-size: 11px; font-family: inherit; }
-        .canvas-md pre { background: #0f3d2a; padding: 8px 10px; border-radius: 6px; overflow-x: auto; margin: 4px 0; }
-        .canvas-md pre code { background: none; padding: 0; color: #bce1ce; }
-        .canvas-md blockquote { border-left: 3px solid #476aed; padding-left: 10px; margin: 4px 0; color: #555; }
-        .canvas-md table { border-collapse: collapse; width: 100%; margin: 4px 0; font-size: 11px; }
-        .canvas-md th { background: #eaf6f0; color: #0f3d2a; padding: 3px 6px; border: 1px solid #0f3d2a; text-align: left; }
-        .canvas-md td { padding: 3px 6px; border: 1px solid #bce1ce; color: #0f3d2a; }
-        .canvas-md a { color: #476aed; }
-        .canvas-md strong { color: #0f3d2a; }
-        .canvas-md hr { border: none; border-top: 2px solid #bce1ce; margin: 6px 0; }
-        .canvas-md em { color: #eb7a7a; font-style: italic; }
-        .canvas-md img { max-width: 100%; border-radius: 6px; margin: 4px 0; }
-      `}</style>
 
       {/* 工具栏 */}
       <div style={styles.toolbar}>
-        <button onClick={() => { saveCanvas(canvas); onBack() }} style={tbBtn}>← 聊天</button>
+        <button onClick={async () => { await flushCanvasSave(); onBack() }} style={tbBtn}>← 聊天</button>
         <div style={{ flex: 1, textAlign: 'center', fontWeight: 600, fontSize: 14, color: '#0f3d2a' }}>
           {canvas.title || '画布'}
         </div>
@@ -752,7 +834,10 @@ export default function CanvasPage({ canvasId, onBack }) {
         <button onClick={() => imageInputRef.current?.click()} style={{ ...tbBtn, background: '#0284c7' }}>📷 图片</button>
         <input ref={imageInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImageUpload} />
         <button onClick={summarizeCards} style={{ ...tbBtn, background: '#f59e0b' }}>📝 总结</button>
-        <button onClick={() => setShowAI(!showAI)} style={{ ...tbBtn, background: showAI ? '#7c3aed' : '#4f46e5' }}>
+        <button onClick={async () => { await flushCanvasSave(); setShowHistory(true) }} style={{ ...tbBtn, background: '#64748b' }}>
+          🕘 历史
+        </button>
+        <button onClick={() => { setShowAI(!showAI); setSelectedNode(null) }} style={{ ...tbBtn, background: showAI ? '#7c3aed' : '#4f46e5' }}>
           🤖 AI
         </button>
         <button onClick={() => setScale(s => Math.min(3, s + 0.15))} style={tbBtn}>+</button>
@@ -1017,13 +1102,7 @@ export default function CanvasPage({ canvasId, onBack }) {
                         </div>
                       </div>
                     ) : (
-                      <div className="canvas-md" style={{ fontSize: 12, lineHeight: 1.7 }}>
-                        {node.data?.content ? (
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{node.data.content}</ReactMarkdown>
-                        ) : (
-                          <span style={{ color: '#555', fontStyle: 'italic' }}>空卡片，双击编辑</span>
-                        )}
-                      </div>
+                      <MarkdownEngine content={node.data?.content} variant="card" emptyText="空卡片，双击编辑" />
                     )}
                   </div>
                 </div>
@@ -1063,9 +1142,7 @@ export default function CanvasPage({ canvasId, onBack }) {
                 <div style={{ fontSize: 10, color: m.role === 'user' ? '#476aed' : '#178351', marginBottom: 2 }}>
                   {m.role === 'user' ? '你' : 'AI'}
                 </div>
-                <div className="canvas-md" style={{ fontSize: 12, lineHeight: 1.6 }}>
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
-                </div>
+                <MarkdownEngine content={m.content} variant="card" />
               </div>
             ))}
           </div>
@@ -1076,10 +1153,48 @@ export default function CanvasPage({ canvasId, onBack }) {
         </div>
       )}
 
+      {/* 单卡片面板：Markdown 管理 + AI 提问/改写 */}
+      {selectedNode && !showAI && (
+        <CardPanel
+          selectedNode={selectedNode}
+          canvas={canvas}
+          cardDraft={cardDraft}
+          setCardDraft={setCardDraft}
+          cardPreview={cardPreview}
+          setCardPreview={setCardPreview}
+          cardInput={cardInput}
+          setCardInput={setCardInput}
+          cardAIState={cardAIState}
+          cardNotice={cardNotice}
+          onClose={() => setSelectedNode(null)}
+          onSave={saveCardDraft}
+          onDuplicate={duplicateCard}
+          onCopy={copyCardMarkdown}
+          onExport={exportCardMarkdown}
+          onSaveAsNote={saveCardAsNote}
+          onDelete={() => { deleteNode(selectedNode); setSelectedNode(null) }}
+          onRunAI={action => runCardAI(action)}
+          onAsk={askCardAI}
+          onEditAI={editCardAI}
+          onApply={applyCardAIResult}
+          onAppend={appendAIOutputToCard}
+        />
+      )}
+
       {/* 快捷键提示 */}
       <div style={styles.shortcuts}>
-        <span>Ctrl+N 新建 | Delete 删除选中 | 右键 选中卡 | 滚轮 缩放 | ESC 回到选择 | Ctrl+Z 撤销标注 | 选择模式下拖动标注</span>
+        <span>单击卡片 打开卡片面板 | Ctrl+N 新建 | Delete 删除选中 | 滚轮 缩放 | ESC 回到选择 | Ctrl+Z 撤销标注</span>
       </div>
+
+      {showHistory && (
+        <VersionPanel
+          targetType="canvas"
+          targetId={canvasId}
+          title="画布版本历史"
+          onClose={() => setShowHistory(false)}
+          onRestored={() => loadCanvas()}
+        />
+      )}
 
       {/* 总结弹窗 */}
       {showSummary && (
@@ -1089,8 +1204,8 @@ export default function CanvasPage({ canvasId, onBack }) {
               <span style={{ fontWeight: 600, color: '#0f3d2a' }}>📝 卡片内容总结</span>
               <button onClick={() => setShowSummary(false)} style={{ ...actionBtn, marginLeft: 'auto' }}>✕</button>
             </div>
-            <div className="canvas-md" style={styles.summaryContent}>
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{summaryContent}</ReactMarkdown>
+            <div style={styles.summaryContent}>
+              <MarkdownEngine content={summaryContent} variant="note" />
             </div>
             <div style={styles.summaryFoot}>
               <button onClick={() => { navigator.clipboard.writeText(summaryContent) }} style={{ ...actionBtn, background: '#4f46e5', color: '#fff', padding: '6px 16px' }}>复制</button>
@@ -1103,137 +1218,3 @@ export default function CanvasPage({ canvasId, onBack }) {
   )
 }
 
-// ================================================================
-// 样式
-// ================================================================
-
-const styles = {
-  container: { width: '100%', height: '100%', background: '#f4f9f4', display: 'flex', flexDirection: 'column', fontFamily: 'inherit', position: 'relative', overflow: 'hidden' },
-  viewport: { width: '100%', height: '100%', overflow: 'hidden', position: 'relative' },
-  canvas: { position: 'absolute', top: 0, left: 0, minWidth: 6000, minHeight: 6000 },
-
-  toolbar: {
-    display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px',
-    background: '#fff', borderBottom: '4px solid #0f3d2a',
-    zIndex: 50,
-  },
-
-  toolPalette: {
-    position: 'absolute', left: 10, top: 10, zIndex: 60,
-    display: 'flex', flexDirection: 'column', gap: 4, padding: 8,
-    background: '#fff', borderRadius: 8,
-    border: '4px solid #0f3d2a',
-    boxShadow: '4px 4px 0px #0f3d2a',
-  },
-
-  toolDivider: {
-    height: 2, background: '#0f3d2a', margin: '3px 0',
-  },
-
-  nodeCard: {
-    position: 'absolute',
-    width: 320,
-    background: '#fff',
-    borderRadius: 8,
-    border: '4px solid #0f3d2a',
-    boxShadow: '6px 6px 0px #0f3d2a',
-    overflow: 'hidden',
-    display: 'flex', flexDirection: 'column',
-  },
-
-  imgCard: {
-    position: 'absolute',
-    width: 320,
-    background: '#fff',
-    borderRadius: 8,
-    border: '4px solid #0f3d2a',
-    boxShadow: '6px 6px 0px #0f3d2a',
-    overflow: 'hidden',
-    display: 'flex', flexDirection: 'column',
-  },
-
-  cardHead: {
-    padding: '8px 12px',
-    borderBottom: '3px dashed #0f3d2a',
-    display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-    background: '#fff',
-    cursor: 'grab',
-    minHeight: 36,
-  },
-  cardBody: {
-    padding: '10px 14px',
-    maxHeight: 360,
-    overflowY: 'auto',
-    flex: 1,
-    background: '#fff',
-    color: '#0f3d2a',
-  },
-  titleInput: {
-    background: '#fff', border: '3px solid #bce1ce', borderRadius: 4,
-    color: '#0f3d2a', fontSize: 14, fontWeight: 600, padding: '2px 4px', outline: 'none', width: '100%',
-  },
-  mdTextarea: {
-    width: '100%', minHeight: 160, background: '#fff', color: '#0f3d2a',
-    border: '3px solid #bce1ce', borderRadius: 6, padding: 10, fontSize: 12,
-    fontFamily: 'inherit', resize: 'vertical',
-    lineHeight: 1.6,
-  },
-
-  aiPanel: {
-    position: 'absolute', right: 0, top: 0, bottom: 0, width: 340,
-    background: '#fff', borderLeft: '4px solid #0f3d2a',
-    display: 'flex', flexDirection: 'column', zIndex: 80,
-    boxShadow: '-4px 0px 0px rgba(15,61,42,0.1)',
-  },
-  aiPanelHead: {
-    padding: '10px 14px', borderBottom: '4px solid #0f3d2a',
-    display: 'flex', alignItems: 'center', gap: 10,
-    color: '#0f3d2a',
-  },
-  aiMessages: { flex: 1, overflowY: 'auto', padding: '12px 14px', background: '#f4f9f4' },
-  aiInput: {
-    padding: '10px 14px', borderTop: '4px solid #0f3d2a',
-    display: 'flex', gap: 8, background: '#fff',
-  },
-  aiTextInput: {
-    flex: 1, padding: '7px 10px', background: '#fff', border: '3px solid #bce1ce',
-    borderRadius: 6, color: '#0f3d2a', fontSize: 12, outline: 'none',
-    boxShadow: 'inset 2px 2px 0px #eaf6f0',
-  },
-
-  shortcuts: {
-    position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)',
-    fontSize: 10, color: '#0f3d2a', background: '#fff',
-    padding: '4px 14px', borderRadius: 6, pointerEvents: 'none', zIndex: 90,
-    border: '2px solid #0f3d2a',
-  },
-
-  summaryOverlay: {
-    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-    background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center',
-    zIndex: 100,
-  },
-  summaryModal: {
-    width: 560, maxHeight: '70vh', background: '#fff', borderRadius: 12,
-    border: '4px solid #0f3d2a', boxShadow: '8px 8px 0px #0f3d2a',
-    display: 'flex', flexDirection: 'column', overflow: 'hidden',
-  },
-  summaryHead: {
-    padding: '12px 16px', borderBottom: '4px solid #0f3d2a',
-    display: 'flex', alignItems: 'center', gap: 10,
-    color: '#0f3d2a',
-  },
-  summaryContent: {
-    padding: '16px 20px', flex: 1, overflowY: 'auto', fontSize: 13, lineHeight: 1.8,
-    color: '#0f3d2a',
-  },
-  summaryFoot: {
-    padding: '12px 16px', borderTop: '4px solid #0f3d2a',
-    display: 'flex', justifyContent: 'flex-end', gap: 8, background: '#fff',
-  },
-}
-
-const tbBtn = { padding: '5px 12px', fontSize: 12, border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', background: '#476aed', color: '#fff', boxShadow: '2px 2px 0px #0f3d2a' }
-const tbInfo = { color: '#555', fontSize: 11 }
-const actionBtn = { fontSize: 11, padding: '2px 6px', border: '2px solid #0f3d2a', borderRadius: 4, cursor: 'pointer', background: '#fff', color: '#0f3d2a' }
-const toolBtn = { width: 32, height: 32, display: 'flex', alignItems: 'center', justifyContent: 'center', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', fontSize: 14, background: '#fff', color: '#0f3d2a', boxShadow: '2px 2px 0px #0f3d2a' }

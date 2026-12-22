@@ -31,6 +31,28 @@ const GLOBAL_CSS = `
   ::-webkit-scrollbar-track { background: var(--bg); }
   ::-webkit-scrollbar-thumb { background: var(--green-dark); border-radius: 3px; }
   input, textarea, button { font-family: inherit; }
+
+  /* 全局交互顺滑：过渡、按压反馈、焦点态 */
+  html { scroll-behavior: smooth; }
+  button {
+    transition: transform .12s ease, box-shadow .12s ease, background-color .15s ease, color .15s ease, opacity .15s ease, filter .12s ease;
+  }
+  button:hover:not(:disabled) { filter: brightness(1.03); }
+  button:active:not(:disabled) { transform: translate(2px, 2px); box-shadow: 0 0 0 transparent !important; }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  input, textarea {
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  input:focus, textarea:focus { border-color: #178351 !important; }
+  input:focus-visible, textarea:focus-visible, button:focus-visible {
+    outline: 2px solid #476aed;
+    outline-offset: 1px;
+  }
+
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes slideInRight { from { transform: translateX(18px); opacity: .35; } to { transform: none; opacity: 1; } }
+  @keyframes slideInLeft { from { transform: translateX(-14px); opacity: .45; } to { transform: none; opacity: 1; } }
+  @keyframes blink { 0%, 45% { opacity: 1; } 50%, 100% { opacity: 0; } }
 `
 
 export default function App() {

@@ -17,15 +17,25 @@ from interfaces.types import MemoryEntry, DebugCallback, LogCallback
 # 状态操作函数
 # ============================================================
 
+def _source_priority(rid: str, source: str, default: int) -> int:
+    """个人笔记优先，FAQ/卡片次之，普通文档最后"""
+    if source.startswith("notes/"):
+        return 2
+    if source == "faq" or rid.startswith("card_") or "docs_index" in source:
+        return 3
+    return default
+
+
 def query_memory(state: dict, query: str, top_k: int = 5) -> List[MemoryEntry]:
-    """向量检索 + 关键词检索，合并去重。卡片条目自动赋予 priority=3"""
+    """向量检索 + 关键词检索，合并去重并按来源优先级排序"""
     vector_store = state["vector_store"]
     seen: Set[str] = set()
     entries: List[MemoryEntry] = []
+    candidate_k = max(top_k * 2, top_k)
 
     # 1. 向量语义检索
     t0 = time.time()
-    vec_results = vector_store.search(query, top_k=top_k)
+    vec_results = vector_store.search(query, top_k=candidate_k)
     vec_ms = round((time.time() - t0) * 1000)
     print(f"    [LongMemory] vector search → {len(vec_results)} hits in {vec_ms}ms")
 
@@ -34,18 +44,16 @@ def query_memory(state: dict, query: str, top_k: int = 5) -> List[MemoryEntry]:
         if rid not in seen and r.get("content"):
             seen.add(rid)
             src = r.get("source", "")
-            # docs_index 卡片: id 以 card_ 开头或 source 含 docs_index/
-            is_card = rid.startswith("card_") or "docs_index" in src
             entries.append(MemoryEntry(
                 content=r["content"],
                 source=src,
-                priority=3 if is_card else 10,
+                priority=_source_priority(rid, src, 10),
                 metadata={"doc": src, "chunk": r.get("chunk_index", 0)}
             ))
 
     # 2. 关键词全文检索
     t1 = time.time()
-    kw_results = vector_store.keyword_search(query, top_k=top_k)
+    kw_results = vector_store.keyword_search(query, top_k=candidate_k)
     kw_ms = round((time.time() - t1) * 1000)
     print(f"    [LongMemory] keyword search → {len(kw_results)} hits in {kw_ms}ms")
 
@@ -54,13 +62,15 @@ def query_memory(state: dict, query: str, top_k: int = 5) -> List[MemoryEntry]:
         if rid not in seen and r.get("content"):
             seen.add(rid)
             src = r.get("source", "")
-            is_card = rid.startswith("card_") or "docs_index" in src
             entries.append(MemoryEntry(
                 content=r["content"],
                 source=src,
-                priority=3 if is_card else 12,
+                priority=_source_priority(rid, src, 12),
                 metadata={"doc": src, "chunk": r.get("chunk_index", 0)}
             ))
+
+    # 稳定排序：优先级高的来源先进入上下文，同优先级保留检索顺序
+    entries.sort(key=lambda e: e.priority)
 
     if state.get("_on_debug"):
         state["_on_debug"]("long_memory", "query",

@@ -153,10 +153,17 @@ def _write_card(docs_index_dir: Path, filepath: Path, text: str,
         f"## 摘要\n\n{s}...\n\n"
         f"## 目录结构\n\n{h}\n"
     )
+    # 卡片是系统生成的派生文件: 重新索引时刷新元数据，只保留已有的双向链接
+    related = ""
     if p.exists():
         old = p.read_text(encoding="utf-8")
-        if "short_id" in old:
-            return
+        marker = "## 相关文档"
+        if marker in old:
+            related = old[old.index(marker):].strip()
+
+    content = content.rstrip() + "\n"
+    if related:
+        content += "\n\n" + related + "\n"
     p.write_text(content, encoding="utf-8")
 
 
@@ -340,6 +347,7 @@ def _process_single_file(state: dict, filepath: Path, source_name: str = None) -
 
 def create_doc_reader(source_dir: Path, docs_index_dir: Path, *,
                       knowledge_base_dir: Path = None,
+                      filename_map_path: Path = None,
                       on_debug: DebugCallback = None,
                       log: LogCallback = None) -> SimpleNamespace:
     """创建文档读取模块
@@ -348,6 +356,7 @@ def create_doc_reader(source_dir: Path, docs_index_dir: Path, *,
         source_dir: 源文件目录
         docs_index_dir: 骨架卡片输出目录
         knowledge_base_dir: 结构化知识库目录 (递归扫描)
+        filename_map_path: 文件名映射文件 (默认 docs_index 下, 元数据不混入卡片目录)
         on_debug: 调试回调
         log: 日志回调
 
@@ -359,7 +368,8 @@ def create_doc_reader(source_dir: Path, docs_index_dir: Path, *,
     """
     docs_index_dir = Path(docs_index_dir)
     docs_index_dir.mkdir(parents=True, exist_ok=True)
-    filename_map_path = docs_index_dir / "filename_map.json"
+    filename_map_path = Path(filename_map_path) if filename_map_path else docs_index_dir / "filename_map.json"
+    filename_map_path.parent.mkdir(parents=True, exist_ok=True)
 
     state = {
         "source_dir": Path(source_dir),

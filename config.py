@@ -17,12 +17,15 @@ BASE_DIR = Path(__file__).parent
 # 优先从环境变量读取，支持 .env 文件
 LLM_API_KEY = os.environ.get("SF_API_KEY", "your-api-key")
 LLM_BASE_URL = os.environ.get("SF_BASE_URL", "https://api.siliconflow.cn/v1")
-LLM_MODEL = os.environ.get("LLM_MODEL", "Qwen/Qwen3-8B")
+LLM_MODEL = os.environ.get("LLM_MODEL", "Qwen/Qwen3.5-4B")
 EMBEDDING_MODEL = os.environ.get("EMBEDDING_MODEL", "BAAI/bge-large-zh-v1.5")
 
 # === 数据源层 (不可变只读区) ===
 SOURCE_DIR = BASE_DIR / "source"
 KNOWLEDGE_BASE_DIR = BASE_DIR / "knowledge_base"   # 结构化知识库 (按部门递归)
+
+# === 个人笔记层 (Markdown 为唯一数据源) ===
+NOTES_DIR = BASE_DIR / "notes"
 
 # === 双轨记忆层 ===
 FAST_MEMORY_DIR = BASE_DIR / "fast_memory"      # 快记忆 Wiki 库
@@ -38,17 +41,25 @@ CORRECTIONS_FILE  = FAST_MEMORY_DIR / "corrections.md"
 PUBLIC_FAQ_FILE   = FAST_MEMORY_DIR / "public_faq.md"
 ENTITIES_DIR      = FAST_MEMORY_DIR / "entities"
 DOCS_INDEX_DIR    = FAST_MEMORY_DIR / "docs_index"
+DOC_NOTES_FILE    = FAST_MEMORY_DIR / "doc_notes.json"
+FILENAME_MAP_FILE = FAST_MEMORY_DIR / "filename_map.json"
 SKILLS_DIR        = FAST_MEMORY_DIR / "skills"
 
 # === 插件 (MCP 协议) ===
 PLUGINS_DIR       = BASE_DIR / "plugins"
+
+# === 画布 / 上传 ===
+CANVASES_DIR      = BASE_DIR / "canvases"
+UPLOADS_DIR       = BASE_DIR / "uploads"
+
+# === 统一版本引擎 (类 Git 内容寻址快照) ===
+VERSIONS_DIR      = BASE_DIR / "versions"
 
 # === 检索参数 ===
 DEFAULT_TOP_K = 5
 MATCH_THRESHOLD = 0.3
 
 # === 会话管理 ===
-SESSIONS_DIR = FAST_MEMORY_DIR / "sessions"       # 对话持久化目录 (保留兼容)
 SESSIONS_DB = BASE_DIR / "tech_bureau_sessions.db" # SQLite 会话数据库
 
 # === 摘要参数 ===

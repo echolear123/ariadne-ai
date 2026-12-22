@@ -1,11 +1,11 @@
 import { useState, useEffect, useRef } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import Sidebar from '../components/Sidebar.jsx'
 import PluginLibrary from '../components/PluginLibrary.jsx'
 import CanvasList from '../components/CanvasList.jsx'
 import CanvasPage from './CanvasPage.jsx'
-import { listConversations, getConversation, deleteConversation, sendMessage } from '../api.js'
+import NotesPage from './NotesPage.jsx'
+import MarkdownEngine from '../markdown/MarkdownEngine.jsx'
+import { listConversations, getConversation, deleteConversation, sendMessage, saveAnswerAsNote } from '../api.js'
 
 // --- 样式定义 (放在顶层，组件和渲染函数都可引用) ---
 
@@ -26,56 +26,12 @@ const s = {
 const pluginBtn = { padding: '5px 14px', fontSize: 13, background: '#e0e7ff', color: '#3730a3', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' }
 const canvasBtn = { padding: '5px 14px', fontSize: 13, background: '#fef3c7', color: '#92400e', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' }
 const docMgrBtn = { padding: '5px 14px', fontSize: 13, background: '#d1fae5', color: '#065f46', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' }
-
-const md = {
-  table: { borderCollapse: 'collapse', width: '100%', margin: '8px 0', fontSize: 13 },
-  th: { border: '2px solid #0f3d2a', padding: '6px 10px', textAlign: 'left', background: '#eaf6f0', fontWeight: 600, color: '#0f3d2a' },
-  td: { border: '1px solid #bce1ce', padding: '6px 10px', color: '#0f3d2a' },
-  h1: { fontSize: 18, margin: '12px 0 6px', borderBottom: '2px solid #bce1ce', paddingBottom: 4, color: '#0f3d2a' },
-  h2: { fontSize: 16, margin: '10px 0 5px', color: '#0f3d2a' },
-  h3: { fontSize: 15, margin: '8px 0 4px', color: '#0f3d2a' },
-  h4: { fontSize: 14, margin: '6px 0 3px', color: '#0f3d2a' },
-  p: { margin: '4px 0', lineHeight: 1.6 },
-  ul: { paddingLeft: 22, margin: '4px 0' },
-  ol: { paddingLeft: 22, margin: '4px 0' },
-  li: { margin: '2px 0' },
-  inlineCode: { background: '#eaf6f0', padding: '2px 6px', borderRadius: 3, fontSize: 12, fontFamily: 'inherit', color: '#dc2626' },
-  codeBlock: { fontSize: 13, lineHeight: 1.5 },
-  pre: { background: '#0f3d2a', color: '#bce1ce', padding: '12px 14px', borderRadius: 6, overflowX: 'auto', margin: '8px 0' },
-  blockquote: { borderLeft: '3px solid #476aed', padding: '4px 12px', margin: '8px 0', color: '#555', background: '#f4f9f4', borderRadius: '0 4px 4px 0' },
-  a: { color: '#476aed', textDecoration: 'underline' },
-  hr: { border: 'none', borderTop: '2px solid #bce1ce', margin: '10px 0' },
-  strong: { fontWeight: 600, color: '#0f3d2a' },
-}
-
-// --- Markdown 组件映射 ---
-
-const mdComponents = {
-  table: ({ children }) => <table style={md.table}>{children}</table>,
-  th: ({ children }) => <th style={md.th}>{children}</th>,
-  td: ({ children }) => <td style={md.td}>{children}</td>,
-  h1: ({ children }) => <h1 style={md.h1}>{children}</h1>,
-  h2: ({ children }) => <h2 style={md.h2}>{children}</h2>,
-  h3: ({ children }) => <h3 style={md.h3}>{children}</h3>,
-  h4: ({ children }) => <h4 style={md.h4}>{children}</h4>,
-  p: ({ children }) => <p style={md.p}>{children}</p>,
-  ul: ({ children }) => <ul style={md.ul}>{children}</ul>,
-  ol: ({ children }) => <ol style={md.ol}>{children}</ol>,
-  li: ({ children }) => <li style={md.li}>{children}</li>,
-  code: ({ children, className }) =>
-    !className
-      ? <code style={md.inlineCode}>{children}</code>
-      : <code className={className} style={md.codeBlock}>{children}</code>,
-  pre: ({ children }) => <pre style={md.pre}>{children}</pre>,
-  blockquote: ({ children }) => <blockquote style={md.blockquote}>{children}</blockquote>,
-  a: ({ children, href }) => <a href={href} style={md.a} target="_blank" rel="noopener noreferrer">{children}</a>,
-  hr: () => <hr style={md.hr} />,
-  strong: ({ children }) => <strong style={md.strong}>{children}</strong>,
-}
+const notesBtn = { padding: '5px 14px', fontSize: 13, background: '#fce7f3', color: '#9d174d', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' }
+const saveNoteBtn = { marginTop: 8, padding: '3px 10px', fontSize: 11, background: '#f4f9f4', color: '#0f3d2a', border: '2px solid #0f3d2a', borderRadius: 4, cursor: 'pointer', boxShadow: '1px 1px 0px #0f3d2a' }
 
 // --- 消息气泡组件 ---
 
-function MessageBubble({ role, content }) {
+function MessageBubble({ role, content, onSave, saved }) {
   if (role === 'user') {
     return (
       <div style={{ ...s.bubble, background: '#476aed', color: '#fff', borderBottomRightRadius: 3 }}>
@@ -87,9 +43,12 @@ function MessageBubble({ role, content }) {
   }
   return (
     <div style={{ ...s.bubble, background: '#fff', color: '#0f3d2a', borderBottomLeftRadius: 3 }}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
-        {content}
-      </ReactMarkdown>
+      <MarkdownEngine content={content} variant="chat" />
+      {onSave && (
+        <button style={saveNoteBtn} onClick={onSave} disabled={saved}>
+          {saved ? '✓ 已存为笔记' : '存为笔记'}
+        </button>
+      )}
     </div>
   )
 }
@@ -111,6 +70,8 @@ export default function Chat({ user, onLogout, onGoToManager }) {
   const [showPlugins, setShowPlugins] = useState(false)
   const [activeCanvas, setActiveCanvas] = useState(null)
   const [showCanvases, setShowCanvases] = useState(false)
+  const [showNotes, setShowNotes] = useState(false)
+  const [savedNotes, setSavedNotes] = useState({})
   const messagesEnd = useRef(null)
 
   useEffect(() => { loadConversations() }, [])
@@ -125,6 +86,7 @@ export default function Chat({ user, onLogout, onGoToManager }) {
     setActiveId(id)
     setMessages([])
     setStreaming('')
+    setSavedNotes({})
     const data = await getConversation(id)
     if (data && data.turns) {
       const msgs = []
@@ -140,12 +102,26 @@ export default function Chat({ user, onLogout, onGoToManager }) {
     setActiveId(null)
     setMessages([])
     setStreaming('')
+    setSavedNotes({})
   }
 
   async function handleDelete(id) {
     await deleteConversation(id)
     if (id === activeId) { setActiveId(null); setMessages([]) }
     loadConversations()
+  }
+
+  async function handleSaveNote(index, answer) {
+    let question = ''
+    for (let j = index - 1; j >= 0; j--) {
+      if (messages[j].role === 'user') { question = messages[j].content; break }
+    }
+    try {
+      await saveAnswerAsNote(question, answer)
+      setSavedNotes(prev => ({ ...prev, [index]: true }))
+    } catch (err) {
+      alert('保存笔记失败: ' + err.message)
+    }
   }
 
   async function handleSend() {
@@ -174,6 +150,10 @@ export default function Chat({ user, onLogout, onGoToManager }) {
     setSending(false)
   }
 
+  if (showNotes) {
+    return <NotesPage onBack={() => setShowNotes(false)} />
+  }
+
   return (
     <div style={activeCanvas ? { width: '100vw', height: '100vh', overflow: 'hidden' } : s.layout}>
       {activeCanvas ? (
@@ -192,6 +172,7 @@ export default function Chat({ user, onLogout, onGoToManager }) {
               <span style={{ fontWeight: 600, color: '#0f3d2a', fontSize: 15 }}>Ariadne AI</span>
               <button style={pluginBtn} onClick={() => setShowPlugins(true)}>插件库</button>
               <button style={canvasBtn} onClick={() => setShowCanvases(!showCanvases)}>画布</button>
+              <button style={notesBtn} onClick={() => setShowNotes(true)}>我的笔记</button>
               <button style={docMgrBtn} onClick={onGoToManager}>知识库管理</button>
               <span style={{ fontSize: 12, color: '#555', marginLeft: 'auto' }}>{user.username}</span>
               <button style={s.logoutBtn} onClick={onLogout}>退出</button>
@@ -225,15 +206,18 @@ export default function Chat({ user, onLogout, onGoToManager }) {
           )}
           {messages.map((m, i) => (
             <div key={i} style={{ ...s.row, justifyContent: m.role === 'user' ? 'flex-end' : 'flex-start' }}>
-              <MessageBubble role={m.role} content={m.content} />
+              <MessageBubble
+                role={m.role}
+                content={m.content}
+                onSave={m.role === 'agent' ? () => handleSaveNote(i, m.content) : null}
+                saved={!!savedNotes[i]}
+              />
             </div>
           ))}
           {streaming && (
             <div style={{ ...s.row, justifyContent: 'flex-start' }}>
               <div style={{ ...s.bubble, background: '#fff', color: '#0f3d2a', borderBottomLeftRadius: 3 }}>
-                <ReactMarkdown remarkPlugins={[remarkGfm]} components={mdComponents}>
-                  {streaming}
-                </ReactMarkdown>
+                <MarkdownEngine content={streaming} variant="chat" />
                 <span style={blinkStyle} />
               </div>
             </div>

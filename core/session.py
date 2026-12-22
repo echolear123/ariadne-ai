@@ -6,8 +6,10 @@
 存储: SQLite (tech_bureau_sessions.db)，替代 JSON 文件系统。
 
 工厂: create_session_manager(db_path, llm_client, llm_model, *, on_debug, log)
-返回 SimpleNamespace 含: start, add_turn, get_context, recall_turn, update_plan, get_plan,
-                     list_conversations, get_conversation, delete_conversation, _state
+返回 SimpleNamespace 含: start, add_turn(..., conversation_id), get_context(conversation_id),
+                     recall_turn(turn_id, conversation_id), update_plan(action, conversation_id),
+                     get_plan(conversation_id), list_conversations, get_conversation,
+                     delete_conversation, _state
 """
 
 import json
@@ -105,16 +107,9 @@ def start_conversation(state: dict, user_id: str = "default",
     """创建或恢复一个会话，返回会话元信息"""
     conn = _get_conn(state["db_path"])
 
-    if force_new:
+    if force_new or conversation_id is None:
         ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         conversation_id = f"conv_{ts}"
-    elif conversation_id is None:
-        active = state.get("_active_conv")
-        if active and active.get("user_id") == user_id:
-            conversation_id = active["conversation_id"]
-        else:
-            ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-            conversation_id = f"conv_{ts}"
 
     # 查询现有会话
     row = conn.execute(
@@ -122,16 +117,16 @@ def start_conversation(state: dict, user_id: str = "default",
         (conversation_id,)
     ).fetchone()
 
-    if row:
-        state["_active_conv"] = {
-            "user_id": row["user_id"],
-            "conversation_id": row["conversation_id"],
-        }
+    if row and row["user_id"] == user_id:
         return {
             "new": False, "user_id": row["user_id"],
             "conversation_id": row["conversation_id"],
             "turn_count": row["turn_counter"]
         }
+
+    if row:
+        # 会话存在但不属于当前用户: 不复用，改为创建新会话
+        conversation_id = f"conv_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}"
 
     # 新建
     now = datetime.now().isoformat()
@@ -141,22 +136,18 @@ def start_conversation(state: dict, user_id: str = "default",
     )
     conn.commit()
 
-    state["_active_conv"] = {
-        "user_id": user_id,
-        "conversation_id": conversation_id,
-    }
     return {"new": True, "user_id": user_id, "conversation_id": conversation_id, "turn_count": 0}
 
 
 def add_turn_op(state: dict, query: str, answer: str,
-                meta: Optional[dict] = None) -> int:
+                meta: Optional[dict] = None,
+                conversation_id: Optional[str] = None) -> int:
     """追加一轮对话并持久化，返回 turn_id"""
-    active = state.get("_active_conv")
-    if not active:
+    if not conversation_id:
         return -1
 
     conn = _get_conn(state["db_path"])
-    cid = active["conversation_id"]
+    cid = conversation_id
 
     # 更新计数器
     now = datetime.now().isoformat()
@@ -176,7 +167,7 @@ def add_turn_op(state: dict, query: str, answer: str,
     conn.commit()
 
     # 异步检查是否需要生成摘要
-    _maybe_trigger_summary(state)
+    _maybe_trigger_summary(state, cid)
 
     return turn_id
 
@@ -185,14 +176,13 @@ def add_turn_op(state: dict, query: str, answer: str,
 # 摘要管理
 # ============================================================
 
-def _maybe_trigger_summary(state: dict) -> None:
+def _maybe_trigger_summary(state: dict, conversation_id: str) -> None:
     """检查是否满足摘要触发条件，异步执行"""
-    active = state.get("_active_conv")
-    if not active:
+    if not conversation_id:
         return
 
     conn = _get_conn(state["db_path"])
-    cid = active["conversation_id"]
+    cid = conversation_id
 
     turns = conn.execute(
         "SELECT turn_id, query, answer, timestamp FROM turns WHERE conversation_id = ? ORDER BY turn_id",
@@ -234,7 +224,7 @@ def _maybe_trigger_summary(state: dict) -> None:
     if len(to_summarize) < 2:
         return
 
-    _generate_summary(state, to_summarize, last_summarized + 1, summary_end)
+    _generate_summary(state, to_summarize, last_summarized + 1, summary_end, cid)
 
 
 def _oldest_more_than_minutes(turns, minutes: int) -> bool:
@@ -247,7 +237,8 @@ def _oldest_more_than_minutes(turns, minutes: int) -> bool:
         return False
 
 
-def _generate_summary(state: dict, turns, start_id: int, end_id: int) -> None:
+def _generate_summary(state: dict, turns, start_id: int, end_id: int,
+                      conversation_id: str) -> None:
     """调用 LLM 为指定区间生成结构化摘要"""
     llm_client = state.get("llm_client")
     llm_model = state.get("llm_model")
@@ -282,13 +273,12 @@ def _generate_summary(state: dict, turns, start_id: int, end_id: int) -> None:
             summary_data = json.loads(json_match.group())
 
         now = datetime.now().isoformat()
-        active = state.get("_active_conv")
-        if active:
+        if conversation_id:
             conn = _get_conn(state["db_path"])
             conn.execute(
                 "INSERT INTO summaries (conversation_id, turn_range_start, turn_range_end, generated_at, summary, key_topics, key_entities, key_decisions) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
-                    active["conversation_id"], start_id, end_id, now,
+                    conversation_id, start_id, end_id, now,
                     summary_data.get("summary", text[:200]),
                     json.dumps(summary_data.get("key_topics", []), ensure_ascii=False),
                     json.dumps(summary_data.get("key_entities", []), ensure_ascii=False),
@@ -308,14 +298,13 @@ def _generate_summary(state: dict, turns, start_id: int, end_id: int) -> None:
 # 上下文组装
 # ============================================================
 
-def get_context_str(state: dict) -> str:
+def get_context_str(state: dict, conversation_id: Optional[str] = None) -> str:
     """组装注入 LLM 的历史上下文: 摘要 + 最近 K 轮原文"""
-    active = state.get("_active_conv")
-    if not active:
+    if not conversation_id:
         return ""
 
     conn = _get_conn(state["db_path"])
-    cid = active["conversation_id"]
+    cid = conversation_id
 
     turns = conn.execute(
         "SELECT turn_id, query, answer, timestamp FROM turns WHERE conversation_id = ? ORDER BY turn_id",
@@ -371,16 +360,16 @@ def get_context_str(state: dict) -> str:
 # 工具: 历史查阅
 # ============================================================
 
-def recall_turn(state: dict, turn_id: int) -> Optional[str]:
+def recall_turn(state: dict, turn_id: int,
+                conversation_id: Optional[str] = None) -> Optional[str]:
     """查阅指定轮次的完整原文"""
-    active = state.get("_active_conv")
-    if not active:
+    if not conversation_id:
         return None
 
     conn = _get_conn(state["db_path"])
     row = conn.execute(
         "SELECT turn_id, query, answer, timestamp FROM turns WHERE conversation_id = ? AND turn_id = ?",
-        (active["conversation_id"], turn_id)
+        (conversation_id, turn_id)
     ).fetchone()
 
     if not row:
@@ -400,16 +389,16 @@ def recall_turn(state: dict, turn_id: int) -> Optional[str]:
     )
 
 
-def recall_range(state: dict, start: int, end: int) -> Optional[str]:
+def recall_range(state: dict, start: int, end: int,
+                 conversation_id: Optional[str] = None) -> Optional[str]:
     """查阅指定区间的完整原文"""
-    active = state.get("_active_conv")
-    if not active:
+    if not conversation_id:
         return None
 
     conn = _get_conn(state["db_path"])
     rows = conn.execute(
         "SELECT turn_id, query, answer, timestamp FROM turns WHERE conversation_id = ? AND turn_id BETWEEN ? AND ? ORDER BY turn_id",
-        (active["conversation_id"], start, end)
+        (conversation_id, start, end)
     ).fetchall()
 
     if not rows:
@@ -434,23 +423,22 @@ def recall_range(state: dict, start: int, end: int) -> Optional[str]:
 # 任务计划缓冲区
 # ============================================================
 
-def get_plan(state: dict) -> Optional[dict]:
-    """读取当前任务计划"""
-    active = state.get("_active_conv")
-    if not active:
+def get_plan(state: dict, conversation_id: Optional[str] = None) -> Optional[dict]:
+    """读取指定会话的任务计划"""
+    if not conversation_id:
         return None
 
     conn = _get_conn(state["db_path"])
     row = conn.execute(
         "SELECT goal, steps, created_at, updated_at FROM plans WHERE conversation_id = ?",
-        (active["conversation_id"],)
+        (conversation_id,)
     ).fetchone()
 
     if not row:
         return None
 
     return {
-        "conversation_id": active["conversation_id"],
+        "conversation_id": conversation_id,
         "goal": row["goal"],
         "steps": json.loads(row["steps"]),
         "created_at": row["created_at"],
@@ -458,17 +446,20 @@ def get_plan(state: dict) -> Optional[dict]:
     }
 
 
-def update_plan(state: dict, action: dict) -> dict:
-    """更新任务计划，返回当前计划状态"""
-    active = state.get("_active_conv")
-    if not active:
+def update_plan(state: dict, action: dict,
+                conversation_id: Optional[str] = None) -> dict:
+    """更新指定会话的任务计划，返回当前计划状态"""
+    if not conversation_id:
         return {"ok": False, "error": "no active conversation"}
 
     conn = _get_conn(state["db_path"])
-    cid = active["conversation_id"]
+    cid = conversation_id
     now = datetime.now().isoformat()
 
-    row = conn.execute("SELECT goal, steps FROM plans WHERE conversation_id = ?", (cid,)).fetchone()
+    row = conn.execute(
+        "SELECT goal, steps, created_at FROM plans WHERE conversation_id = ?",
+        (cid,)
+    ).fetchone()
 
     if row is None:
         plan = {
@@ -618,11 +609,6 @@ def delete_conversation(state: dict, user_id: str, conversation_id: str) -> bool
     conn.execute("DELETE FROM turns WHERE conversation_id = ?", (conversation_id,))
     conn.execute("DELETE FROM conversations WHERE conversation_id = ?", (conversation_id,))
     conn.commit()
-
-    active = state.get("_active_conv")
-    if active and active.get("conversation_id") == conversation_id:
-        state["_active_conv"] = None
-
     return True
 
 
@@ -647,13 +633,13 @@ def create_session_manager(db_path: str, *,
     Returns:
         SimpleNamespace with:
           - start(user_id, conversation_id, force_new) -> dict
-          - add_turn(query, answer, meta) -> int
-          - get_context() -> str
-          - recall_turn(turn_id) -> str
-          - recall_range(start, end) -> str
-          - get_plan() -> dict
-          - update_plan(action) -> dict
-          - plan_context_str() -> str
+          - add_turn(query, answer, meta, conversation_id) -> int
+          - get_context(conversation_id) -> str
+          - recall_turn(turn_id, conversation_id) -> str
+          - recall_range(start, end, conversation_id) -> str
+          - get_plan(conversation_id) -> dict
+          - update_plan(action, conversation_id) -> dict
+          - plan_context_str(conversation_id) -> str
           - list_conversations(user_id) -> list
           - get_conversation(user_id, cid) -> dict
           - delete_conversation(user_id, cid) -> bool
@@ -663,7 +649,6 @@ def create_session_manager(db_path: str, *,
         "db_path": str(db_path),
         "llm_client": llm_client,
         "llm_model": llm_model,
-        "_active_conv": None,
         "_on_debug": on_debug,
         "_log": log,
     }
@@ -672,13 +657,13 @@ def create_session_manager(db_path: str, *,
 
     return SimpleNamespace(
         start=lambda user_id="default", conversation_id=None, force_new=False: start_conversation(state, user_id, conversation_id, force_new),
-        add_turn=lambda q, a, m=None: add_turn_op(state, q, a, m),
-        get_context=lambda: get_context_str(state),
-        recall_turn=lambda tid: recall_turn(state, tid),
-        recall_range=lambda s, e: recall_range(state, s, e),
-        get_plan=lambda: get_plan(state),
-        update_plan=lambda action: update_plan(state, action),
-        plan_context_str=lambda: _plan_context_str(get_plan(state)),
+        add_turn=lambda q, a, m=None, conversation_id=None: add_turn_op(state, q, a, m, conversation_id),
+        get_context=lambda conversation_id=None: get_context_str(state, conversation_id),
+        recall_turn=lambda tid, conversation_id=None: recall_turn(state, tid, conversation_id),
+        recall_range=lambda s, e, conversation_id=None: recall_range(state, s, e, conversation_id),
+        get_plan=lambda conversation_id=None: get_plan(state, conversation_id),
+        update_plan=lambda action, conversation_id=None: update_plan(state, action, conversation_id),
+        plan_context_str=lambda conversation_id=None: _plan_context_str(get_plan(state, conversation_id)),
         # 会话管理
         list_conversations=lambda uid: list_user_conversations(state, uid),
         get_conversation=lambda uid, cid: get_conversation_data(state, uid, cid),
