@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react'
 import { listCanvases, createCanvas, deleteCanvas } from '../api.js'
+import { useFeedback } from './PixelFeedback.jsx'
 
 export default function CanvasList({ onSelect }) {
+  const { showToast, confirm, prompt } = useFeedback()
   const [canvases, setCanvases] = useState([])
   const [loading, setLoading] = useState(true)
 
@@ -16,15 +18,24 @@ export default function CanvasList({ onSelect }) {
   }
 
   async function handleCreate() {
-    const title = prompt('画布名称:') || '新画布'
-    const c = await createCanvas(title)
-    if (c && onSelect) onSelect(c.id)
+    const val = await prompt('画布名称:', '新画布')
+    if (val === null) return
+    const title = val.trim() || '新画布'
+    try {
+      const c = await createCanvas(title)
+      if (c && onSelect) onSelect(c.id)
+    } catch (e) {
+      showToast('创建画布失败: ' + e.message, 'error')
+    }
   }
 
   async function handleDelete(id) {
-    if (confirm('确认删除此画布？')) {
+    if (!(await confirm('确认删除此画布？'))) return
+    try {
       await deleteCanvas(id)
       setCanvases(prev => prev.filter(c => c.id !== id))
+    } catch (e) {
+      showToast('删除画布失败: ' + e.message, 'error')
     }
   }
 

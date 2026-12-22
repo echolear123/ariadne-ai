@@ -50,6 +50,19 @@ UPLOADS_DIR       = BASE_DIR / "uploads"
 # === 统一版本引擎 (类 Git 内容寻址快照) ===
 VERSIONS_DIR      = BASE_DIR / "versions"
 
+# === 隔离控制台 (Docker Sandbox) ===
+SANDBOX_CONTAINER   = os.environ.get("SANDBOX_CONTAINER", "ariadne-sandbox")
+SANDBOX_IMAGE       = os.environ.get("SANDBOX_IMAGE", "ubuntu:22.04")
+SANDBOX_WORKSPACE   = BASE_DIR / "workspace"
+
+# === 任务提醒 ===
+TASKS_FILE          = BASE_DIR / "data" / "tasks.json"
+
+# === 动态配置 / 多模型路由 (运行时 data/settings.json 优先) ===
+SETTINGS_FILE       = BASE_DIR / "data" / "settings.json"
+OLLAMA_BASE_URL     = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+OLLAMA_MODEL        = os.environ.get("OLLAMA_MODEL", "qwen2.5:7b")
+
 # === 检索参数 ===
 DEFAULT_TOP_K = 5
 MATCH_THRESHOLD = 0.3

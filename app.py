@@ -23,11 +23,15 @@ from api.documents import bp as documents_bp
 from api.notes import bp as notes_bp
 from api.system import bp as system_bp
 from api.versions import bp as versions_bp
+from api.tasks import bp as tasks_bp
+from api.terminal import bp as terminal_bp
+from api.settings import bp as settings_bp
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB max upload
 
-for _bp in (auth_bp, chat_bp, canvas_bp, notes_bp, documents_bp, system_bp, versions_bp):
+for _bp in (auth_bp, chat_bp, canvas_bp, notes_bp, documents_bp, system_bp,
+            versions_bp, tasks_bp, terminal_bp, settings_bp):
     app.register_blueprint(_bp)
 
 # ================================================================

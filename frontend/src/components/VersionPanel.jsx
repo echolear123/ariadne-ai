@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { listVersions, diffVersions, rollbackVersion, commitVersion } from '../api.js'
+import { useFeedback } from './PixelFeedback.jsx'
 
 const COLORS = {
   ink: '#0f3d2a',
@@ -72,6 +73,7 @@ function diffLineStyle(line) {
 
 // 统一版本历史抽屉：笔记与画布共用
 export default function VersionPanel({ targetType, targetId, title = '版本历史', onClose, onRestored }) {
+  const { confirm } = useFeedback()
   const [commits, setCommits] = useState([])
   const [headId, setHeadId] = useState(null)
   const [selectedId, setSelectedId] = useState(null)
@@ -113,7 +115,7 @@ export default function VersionPanel({ targetType, targetId, title = '版本历�
   }
 
   async function handleRollback(commit) {
-    if (!confirm(`恢复到版本 ${commit.id}（${commit.message}）？当前内容会先保留为新快照。`)) return
+    if (!(await confirm(`恢复到版本 ${commit.id}（${commit.message}）？当前内容会先保留为新快照。`))) return
     setBusy(true)
     setNotice('')
     setError('')

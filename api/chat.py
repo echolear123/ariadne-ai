@@ -7,6 +7,7 @@ import threading
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from api.deps import get_agent
+from core.model_router import resolve_route
 
 bp = Blueprint("chat", __name__)
 
@@ -53,11 +54,32 @@ def chat():
     if not query:
         return jsonify({"error": "消息不能为空"}), 400
 
+    raw_refs = data.get("references") or []
+    references = [
+        {"type": str(r.get("type", "")).strip(), "id": str(r.get("id", "")).strip()}
+        for r in raw_refs
+        if isinstance(r, dict) and r.get("type") in ("doc", "note") and str(r.get("id", "")).strip()
+    ][:8]
+
+    agent_id = str(data.get("agent_id") or "general").strip() or "general"
+    force_local = bool(data.get("force_local", False))
+
+    try:
+        route_client, route_model, route_meta = resolve_route(
+            query, agent_id=agent_id, force_local=force_local
+        )
+        public_route = {k: v for k, v in route_meta.items() if k != "agent"}
+    except Exception as e:
+        route_client = route_model = route_meta = None
+        public_route = {"error": str(e), "agent_id": agent_id}
+
     def generate():
         ag = get_agent()
         events = queue.Queue()
         result = {"answer": None, "meta": None, "error": None,
                   "conversation_id": conversation_id}
+
+        yield f"event: route\ndata: {json.dumps(public_route, ensure_ascii=False)}\n\n"
 
         def on_token(token: str):
             events.put(("token", token))
@@ -72,7 +94,11 @@ def chat():
                 cid = info["conversation_id"]
                 result["conversation_id"] = cid
                 result["answer"], result["meta"] = ag.router.route(
-                    query, on_token=on_token, conversation_id=cid
+                    query, on_token=on_token, conversation_id=cid,
+                    references=references,
+                    agent_id=agent_id, force_local=force_local,
+                    llm_client=route_client, llm_model=route_model,
+                    route_meta=route_meta,
                 )
             except Exception as e:
                 result["error"] = str(e)

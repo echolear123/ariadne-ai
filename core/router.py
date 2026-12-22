@@ -17,6 +17,7 @@ from openai import OpenAI
 
 from interfaces.types import Skill, MemoryEntry, RouteMeta, DebugCallback, LogCallback
 from core.context_builder import build_context, build_manifest_context
+from core.model_router import resolve_route
 import config
 
 
@@ -109,6 +110,38 @@ def _load_entities(memory_providers: List, entity_refs: List[str]) -> str:
     return "\n".join(parts)
 
 
+def _resolve_references(state: dict, references) -> Tuple[str, List[dict]]:
+    """解析 @ 显式引用 (文档 / 笔记) 为高优先级上下文"""
+    if not references:
+        return "", []
+    notes = state.get("notes")
+    doc_reader = state.get("doc_reader")
+    blocks: List[str] = []
+    resolved: List[dict] = []
+    seen = set()
+    for ref in references[:8]:
+        if not isinstance(ref, dict):
+            continue
+        rtype = str(ref.get("type") or "").strip().lower()
+        rid = str(ref.get("id") or "").strip()
+        if not rid or (rtype, rid) in seen:
+            continue
+        seen.add((rtype, rid))
+        if rtype == "note" and notes:
+            note = notes.get(rid)
+            if note:
+                title = note.get("title") or rid
+                text = (note.get("content") or "")[:3000]
+                blocks.append(f"[引用笔记: {title}]\n{text}")
+                resolved.append({"type": "note", "id": rid, "title": title})
+        elif rtype == "doc" and doc_reader and hasattr(doc_reader, "read"):
+            doc = doc_reader.read(rid, 4000)
+            if doc:
+                blocks.append(f"[引用文档: {doc['title']}]\n{doc['content']}")
+                resolved.append({"type": "doc", "id": rid, "title": doc["title"]})
+    return "\n\n".join(blocks), resolved
+
+
 # ============================================================
 # 状态操作
 # ============================================================
@@ -116,10 +149,13 @@ def _load_entities(memory_providers: List, entity_refs: List[str]) -> str:
 def _run_tool_loop(state: dict, query: str, skill, memory_entries,
                    entity_context, manifest_context, plan_ctx, on_token,
                    conversation_id: Optional[str] = None,
-                   max_loops: int = 3) -> Tuple[str, dict]:
+                   max_loops: int = 3,
+                   reference_context: str = "",
+                   llm_client=None, llm_model: Optional[str] = None,
+                   agent_context: str = "") -> Tuple[str, dict]:
     """工具循环: 检测 [TOOL:...] 指令，执行后重新生成，最多 max_loops 次"""
-    llm_client = state["llm_client"]
-    llm_model = state["llm_model"]
+    llm_client = llm_client or state["llm_client"]
+    llm_model = llm_model or state["llm_model"]
     schema = state["schema"]
     pdf_reader = state["pdf_reader"]
     session = state.get("session")
@@ -129,6 +165,8 @@ def _run_tool_loop(state: dict, query: str, skill, memory_entries,
         schema=schema, query=query, skill=skill,
         memory_entries=memory_entries, entity_context=entity_context,
         manifest_context=manifest_context,
+        reference_context=reference_context,
+        agent_context=agent_context,
     )
 
     def _build_ctx(extra: dict = None) -> str:
@@ -251,14 +289,37 @@ def _execute_tools(state: dict, answer: str, auditor,
 
 
 def route_query(state: dict, query: str, on_token=None,
-                conversation_id: Optional[str] = None) -> Tuple[str, dict]:
+                conversation_id: Optional[str] = None,
+                references=None,
+                agent_id: str = "general",
+                force_local: bool = False,
+                llm_client=None, llm_model: Optional[str] = None,
+                route_meta: Optional[dict] = None) -> Tuple[str, dict]:
     """主路由: 检索 → 组装 → 回答 (含工具循环)"""
     auditor = state["auditor"]
     skill_provider = state["skill_provider"]
     memory_providers = state["memory_providers"]
     session = state.get("session")
-    llm_client = state["llm_client"]
-    llm_model = state["llm_model"]
+
+    # 多模型路由：未显式指定时按配置 + 隐私分级自动选择
+    if llm_client is None or route_meta is None:
+        try:
+            resolved_client, resolved_model, resolved_meta = resolve_route(
+                query, agent_id=agent_id, force_local=force_local
+            )
+            llm_client = llm_client or resolved_client
+            llm_model = llm_model or resolved_model
+            route_meta = route_meta or resolved_meta
+        except Exception as e:
+            print(f"  [路由] 解析失败，回退默认客户端: {e}")
+    llm_client = llm_client or state["llm_client"]
+    llm_model = llm_model or state["llm_model"]
+    route_meta = route_meta or {}
+    agent_obj = route_meta.get("agent") or {}
+    agent_context = ""
+    if agent_obj.get("system_prompt"):
+        agent_context = f"【当前角色: {agent_obj.get('name', agent_obj.get('id', '助手'))}】\n{agent_obj['system_prompt']}"
+
     schema = state["schema"]
     metadata = state["metadata"]
     _log = state.get("_log")
@@ -270,7 +331,11 @@ def route_query(state: dict, query: str, on_token=None,
             _log("timing", "INFO", step + f" {ms}ms")
 
     meta_dict = {"query": query, "debug": []}
-    auditor.log_action("query", {"query": query})
+    if route_meta:
+        meta_dict["route"] = {k: v for k, v in route_meta.items() if k != "agent"}
+        _console("模型路由", 0,
+                 f"→ {route_meta.get('provider_id')} / {route_meta.get('model')} ({route_meta.get('reason')})")
+    auditor.log_action("query", {"query": query, "route": meta_dict.get("route")})
 
     t0 = time.time()
 
@@ -288,6 +353,12 @@ def route_query(state: dict, query: str, on_token=None,
         entity_context = _load_entities(memory_providers, skill.entity_refs)
     if entity_context:
         _console("实体加载", round((time.time() - t) * 1000), f"({len(entity_context)} chars)")
+
+    # 2.5 @ 显式引用 (文档/笔记) → 高优先级上下文
+    reference_context, resolved_refs = _resolve_references(state, references)
+    if resolved_refs:
+        meta_dict["references"] = resolved_refs
+        _console("引用解析", 0, f"({len(resolved_refs)} 项, {len(reference_context)} chars)")
 
     # 3. 记忆检索 — LLM 查询重写（所有问题都走完整检索+生成流程）
     history_str = session.get_context(conversation_id) if session else ""
@@ -324,7 +395,10 @@ def route_query(state: dict, query: str, on_token=None,
     answer, _ = _run_tool_loop(
         state, query, skill, memory_entries,
         entity_context, manifest_context, plan_ctx, on_token,
-        conversation_id=conversation_id
+        conversation_id=conversation_id,
+        reference_context=reference_context,
+        llm_client=llm_client, llm_model=llm_model,
+        agent_context=agent_context,
     )
     gen_ms = round((time.time() - t_gen) * 1000)
     _console("LLM 生成 (含工具)", gen_ms, f"→ {len(answer)} chars")
@@ -407,6 +481,8 @@ def create_router(llm_client,
                   plugin_loader=None,
                   metadata: dict = None,
                   *,
+                  notes=None,
+                  doc_reader=None,
                   on_debug: DebugCallback = None,
                   log: LogCallback = None) -> SimpleNamespace:
     """创建查询路由模块
@@ -441,13 +517,19 @@ def create_router(llm_client,
         "schema": schema,
         "plugin_loader": plugin_loader,
         "metadata": metadata or {},
+        "notes": notes,
+        "doc_reader": doc_reader,
         "_on_debug": on_debug,
         "_log": log,
     }
 
     return SimpleNamespace(
-        route=lambda query, on_token=None, conversation_id=None: route_query(
-            state, query, on_token=on_token, conversation_id=conversation_id),
+        route=lambda query, on_token=None, conversation_id=None, references=None,
+        agent_id="general", force_local=False, llm_client=None, llm_model=None,
+        route_meta=None: route_query(
+            state, query, on_token=on_token, conversation_id=conversation_id,
+            references=references, agent_id=agent_id, force_local=force_local,
+            llm_client=llm_client, llm_model=llm_model, route_meta=route_meta),
         llm_client=llm_client,
         # 扩展/调试接口
         _state=state,

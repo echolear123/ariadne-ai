@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
 import { listNotes, searchNotes, listNoteTags, getNote, getNoteRelations, createNote, updateNote, deleteNote, reindexNotes } from '../api.js'
 import { uploadImage } from '../imageManager'
 import MarkdownEngine from '../markdown/MarkdownEngine.jsx'
 import VersionPanel from '../components/VersionPanel.jsx'
+import { useFeedback } from '../components/PixelFeedback.jsx'
 
 const s = {
   page: { height: '100vh', display: 'flex', flexDirection: 'column', background: '#eaf6f0' },
@@ -52,6 +54,9 @@ function tagsToText(tags) {
 }
 
 export default function NotesPage({ onBack }) {
+  const navigate = useNavigate()
+  const { noteId } = useParams()
+  const { showToast, confirm } = useFeedback()
   const [notes, setNotes] = useState([])
   const [query, setQuery] = useState('')
   const [activeTag, setActiveTag] = useState('')
@@ -76,6 +81,31 @@ export default function NotesPage({ onBack }) {
     searchTimer.current = setTimeout(() => loadNotes(), 350)
     return () => clearTimeout(searchTimer.current)
   }, [query, activeTag])
+
+  // 路由参数 → 当前打开的笔记；/notes 本身表示新建空白笔记
+  useEffect(() => {
+    let cancelled = false
+    async function syncFromRoute() {
+      if (noteId) {
+        const note = await getNote(noteId)
+        if (cancelled) return
+        if (note) {
+          setShowVersions(false)
+          applyNote(note)
+          loadRelations(noteId)
+        }
+      } else {
+        setActive(null)
+        setDraft({ title: '', tags: '', folder: '', content: '', source_refs: [] })
+        setRelations({ related: [], backlinks: [] })
+        setShowVersions(false)
+        setPreview(false)
+        setSaveState('saved')
+      }
+    }
+    syncFromRoute()
+    return () => { cancelled = true }
+  }, [noteId])
 
   useEffect(() => {
     if (suppressAutosave.current) {
@@ -154,18 +184,18 @@ export default function NotesPage({ onBack }) {
     await autosaveNote()
   }
 
-  async function selectNote(noteId) {
+  async function selectNote(id) {
     await flushAutosave()
-    const note = await getNote(noteId)
-    if (!note) return
-    setRelations({ related: [], backlinks: [] })
-    setShowVersions(false)
-    applyNote(note)
-    loadRelations(noteId)
+    if (id === noteId) return
+    navigate(`/notes/${id}`)
   }
 
   async function newNote() {
     await flushAutosave()
+    if (noteId) {
+      navigate('/notes')
+      return
+    }
     setActive(null)
     setDraft({ title: '', tags: '', folder: '', content: '', source_refs: [] })
     setRelations({ related: [], backlinks: [] })
@@ -177,7 +207,7 @@ export default function NotesPage({ onBack }) {
   async function saveNote() {
     if (busy) return
     if (!draft.title.trim() && !draft.content.trim()) {
-      alert('请输入标题或内容')
+      showToast('请输入标题或内容', 'warn')
       return
     }
     if (autosaveTimer.current) clearTimeout(autosaveTimer.current)
@@ -194,25 +224,40 @@ export default function NotesPage({ onBack }) {
         ? await updateNote(active.id, data)
         : await createNote(data)
       applyNote(result)
+      if (result.id && result.id !== noteId) {
+        navigate(`/notes/${result.id}`, { replace: true })
+      }
       await loadNotes()
       await loadTags()
       loadRelations(result.id)
     } catch (err) {
-      alert('保存失败: ' + err.message)
+      showToast('保存失败: ' + err.message, 'error')
     }
     setBusy(false)
   }
 
+  // Ctrl/Cmd + S 手动保存
+  useEffect(() => {
+    function onKey(e) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        saveNote()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [draft, active, busy])
+
   async function removeNote() {
     if (!active) return
-    if (!confirm(`确定删除笔记「${active.title}」吗？`)) return
+    if (!(await confirm(`确定删除笔记「${active.title}」吗？`))) return
     try {
       await deleteNote(active.id)
       await newNote()
       await loadNotes()
       await loadTags()
     } catch (err) {
-      alert('删除失败: ' + err.message)
+      showToast('删除失败: ' + err.message, 'error')
     }
   }
 
@@ -242,7 +287,7 @@ export default function NotesPage({ onBack }) {
         el.setSelectionRange(pos, pos)
       }, 0)
     } catch (err) {
-      alert('图片上传失败: ' + err.message)
+      showToast('图片上传失败: ' + err.message, 'error')
     }
     setUploadingImage(false)
   }
@@ -263,9 +308,9 @@ export default function NotesPage({ onBack }) {
       const r = await reindexNotes()
       await loadNotes()
       await loadTags()
-      alert(`已同步：新增/更新 ${r.indexed} 篇，跳过 ${r.skipped} 篇`)
+      showToast(`已同步：新增/更新 ${r.indexed} 篇，跳过 ${r.skipped} 篇`)
     } catch (err) {
-      alert(err.message)
+      showToast(err.message, 'error')
     }
   }
 
@@ -283,7 +328,7 @@ export default function NotesPage({ onBack }) {
   return (
     <div style={s.page}>
       <div style={s.header}>
-        <button style={btn} onClick={onBack}>← 返回对话</button>
+        <button style={btn} onClick={() => { if (onBack) onBack(); else navigate('/chat') }}>← 返回对话</button>
         <span style={s.title}>我的笔记</span>
         <button style={greenBtn} onClick={newNote}>+ 新建笔记</button>
         <button style={blueBtn} onClick={syncNotes}>同步索引</button>

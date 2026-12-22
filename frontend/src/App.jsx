@@ -1,7 +1,11 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
 import Login from './pages/Login.jsx'
 import Chat from './pages/Chat.jsx'
+import NotesPage from './pages/NotesPage.jsx'
+import CanvasPage from './pages/CanvasPage.jsx'
 import DocumentManager from './pages/DocumentManager.jsx'
+import SettingsPage from './pages/SettingsPage.jsx'
+import { FeedbackProvider } from './components/PixelFeedback.jsx'
 import { useState, useEffect } from 'react'
 
 // 全局像素风格 CSS
@@ -53,11 +57,20 @@ const GLOBAL_CSS = `
   @keyframes slideInRight { from { transform: translateX(18px); opacity: .35; } to { transform: none; opacity: 1; } }
   @keyframes slideInLeft { from { transform: translateX(-14px); opacity: .45; } to { transform: none; opacity: 1; } }
   @keyframes blink { 0%, 45% { opacity: 1; } 50%, 100% { opacity: 0; } }
+
+  /* 窄屏响应式 */
+  @media (max-width: 900px) {
+    .ariadne-sidebar {
+      position: fixed; left: 0; top: 0; bottom: 0; z-index: 100;
+      box-shadow: 6px 0 0 #0f3d2a;
+    }
+    .ariadne-topbar { flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
+    .ariadne-bubble { max-width: 92% !important; }
+  }
 `
 
 export default function App() {
   const [user, setUser] = useState(null)
-  const [showManager, setShowManager] = useState(false)
 
   useEffect(() => {
     const uid = localStorage.getItem('user_id')
@@ -76,21 +89,26 @@ export default function App() {
   }
 
   if (!user) {
-    return <><style>{GLOBAL_CSS}</style><Login onLogin={handleLogin} /></>
-  }
-
-  if (showManager) {
-    return <><style>{GLOBAL_CSS}</style><DocumentManager onBack={() => setShowManager(false)} /></>
+    return (
+      <FeedbackProvider>
+        <style>{GLOBAL_CSS}</style>
+        <Login onLogin={handleLogin} />
+      </FeedbackProvider>
+    )
   }
 
   return (
-    <><style>{GLOBAL_CSS}</style>
-    <Routes>
-      <Route path="/" element={
-        <Chat user={user} onLogout={handleLogout} onGoToManager={() => setShowManager(true)} />
-      } />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
-    </>
+    <FeedbackProvider>
+      <style>{GLOBAL_CSS}</style>
+      <Routes>
+        <Route path="/" element={<Navigate to="/chat" replace />} />
+        <Route path="/chat/:conversationId?" element={<Chat user={user} onLogout={handleLogout} />} />
+        <Route path="/notes/:noteId?" element={<NotesPage />} />
+        <Route path="/documents" element={<DocumentManager />} />
+        <Route path="/canvas/:canvasId" element={<CanvasPage />} />
+        <Route path="/settings" element={<SettingsPage />} />
+        <Route path="*" element={<Navigate to="/chat" replace />} />
+      </Routes>
+    </FeedbackProvider>
   )
 }

@@ -283,6 +283,47 @@ def scan_to_chunks(state: dict) -> List[Dict]:
     return all_chunks
 
 
+def read_document(state: dict, filename: str, max_chars: int = 4000):
+    """按文件名/相对路径读取源文档文本，用于 @ 显式引用上下文"""
+    if not filename:
+        return None
+    source_dir = state["source_dir"]
+    kb_dir = state.get("knowledge_base_dir")
+    found = None
+    for base in (source_dir, kb_dir):
+        if not base or not base.exists():
+            continue
+        direct = base / filename
+        if direct.is_file():
+            found = (filename, direct)
+            break
+        for f in base.rglob("*"):
+            if not f.is_file():
+                continue
+            rel = str(f.relative_to(base)).replace("\\", "/")
+            if f.name == filename or rel == filename:
+                found = (rel, f)
+                break
+        if found:
+            break
+    if not found:
+        return None
+    name, path = found
+    try:
+        text, total_pages = _extract(path)
+    except Exception:
+        return None
+    text = (text or "").strip()
+    if not text:
+        return None
+    return {
+        "title": name,
+        "content": text[:max_chars],
+        "total_pages": total_pages,
+        "truncated": len(text) > max_chars,
+    }
+
+
 def _load_filename_map(state: dict) -> Dict[str, str]:
     map_path = state["_filename_map_path"]
     if map_path.exists():
@@ -386,6 +427,7 @@ def create_doc_reader(source_dir: Path, docs_index_dir: Path, *,
     return SimpleNamespace(
         scan_to_chunks=lambda: scan_to_chunks(state),
         process_single_file=lambda fp, sn=None: _process_single_file(state, Path(fp), sn),
+        read=lambda filename, max_chars=4000: read_document(state, filename, max_chars),
         # 扩展/调试接口
         _state=state,
     )

@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react'
 import { listPlugins, callPlugin } from '../api.js'
+import { useFeedback } from './PixelFeedback.jsx'
 
 export default function PluginLibrary({ onClose, onInsert }) {
+  const { prompt } = useFeedback()
   const [plugins, setPlugins] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -35,8 +37,11 @@ export default function PluginLibrary({ onClose, onInsert }) {
       const props = inputSchema.properties || {}
       for (const r of required) {
         const desc = props[r]?.description || r
-        const val = prompt(`请输入 ${desc}:`)
-        if (!val) { setRunning(prev => ({ ...prev, [key]: false })); return }
+        const val = await prompt(`请输入 ${desc}:`)
+        if (val === null || val === '') {
+          setRunning(prev => ({ ...prev, [key]: false }))
+          return
+        }
         args[r] = isNaN(val) ? val : Number(val)
       }
     }

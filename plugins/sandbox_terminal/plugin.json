@@ -1,0 +1,30 @@
+{
+  "name": "sandbox_terminal",
+  "version": "1.0.0",
+  "description": "隔离控制台工具 - 读取人机共用沙箱终端的输出，或向终端输入命令（高危命令需用户确认）",
+  "author": "AI Agent",
+  "tools": [
+    {
+      "name": "terminal_read",
+      "description": "读取隔离终端最近的输出，用于排查用户命令报错或查看执行结果",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lines": {"type": "number", "description": "读取最近多少行，默认 80"}
+        }
+      }
+    },
+    {
+      "name": "terminal_exec",
+      "description": "向隔离终端输入一条命令，高危命令需要用户确认（confirmed=true）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": {"type": "string", "description": "要执行的命令"},
+          "confirmed": {"type": "boolean", "description": "用户是否已确认执行高危命令"}
+        },
+        "required": ["command"]
+      }
+    }
+  ]
+}

@@ -2,9 +2,8 @@
 
 from flask import Blueprint, jsonify, request
 
-import config
 import services.canvas_store as canvas_store
-from api.deps import get_agent
+from core.model_router import resolve_route
 from plugins.canvas_md.ai import run_card_ai
 
 bp = Blueprint("canvas", __name__)
@@ -64,10 +63,10 @@ def canvas_card_ai(canvas_id, node_id):
     if node is None:
         return jsonify({"error": "卡片不存在"}), 404
 
-    ag = get_agent()
     try:
+        llm_client, llm_model, _route = resolve_route(instruction or "", task_type="chat")
         result = run_card_ai(
-            ag.llm_client, config.LLM_MODEL, canvas, node, action, instruction
+            llm_client, llm_model, canvas, node, action, instruction
         )
     except ValueError as e:
         return jsonify({"error": str(e)}), 400

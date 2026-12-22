@@ -1,8 +1,10 @@
 import { useState, useEffect, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   listDocuments, uploadDocument, deleteDocument, updateDocumentNotes, getDownloadUrl,
   listVectorEntries, deleteVectorEntry, getVectorStats, vectorOptimize
 } from '../api.js'
+import { useFeedback } from '../components/PixelFeedback.jsx'
 
 const s = {
   container: { padding: '24px 32px', maxWidth: 1200, margin: '0 auto', background: '#eaf6f0', minHeight: '100vh' },
@@ -25,6 +27,8 @@ const s = {
 }
 
 export default function DocumentManager({ onBack }) {
+  const navigate = useNavigate()
+  const { showToast, confirm } = useFeedback()
   const [tab, setTab] = useState('docs') // 'docs' | 'vectors'
   const [docs, setDocs] = useState([])
   const [uploading, setUploading] = useState(false)
@@ -69,19 +73,19 @@ export default function DocumentManager({ onBack }) {
       await uploadDocument(file)
       await loadDocs()
     } catch (err) {
-      alert('上传失败: ' + err.message)
+      showToast('上传失败: ' + err.message, 'error')
     }
     setUploading(false)
     e.target.value = ''
   }
 
   async function handleDelete(filename) {
-    if (!confirm(`确定要删除 "${filename}" 吗？`)) return
+    if (!(await confirm(`确定要删除 "${filename}" 吗？`))) return
     try {
       await deleteDocument(filename)
       await loadDocs()
     } catch (err) {
-      alert('删除失败: ' + err.message)
+      showToast('删除失败: ' + err.message, 'error')
     }
   }
 
@@ -90,23 +94,24 @@ export default function DocumentManager({ onBack }) {
       await updateDocumentNotes(filename, notes)
       setEditingNotes(null)
       await loadDocs()
+      showToast('备注已保存')
     } catch (err) {
-      alert('保存备注失败: ' + err.message)
+      showToast('保存备注失败: ' + err.message, 'error')
     }
   }
 
   async function handleDeleteVector(docId) {
-    if (!confirm(`确定要删除向量条目 "${docId}" 吗？`)) return
+    if (!(await confirm(`确定要删除向量条目 "${docId}" 吗？`))) return
     try {
       await deleteVectorEntry(docId)
       await loadVectorData()
     } catch (err) {
-      alert('删除失败: ' + err.message)
+      showToast('删除失败: ' + err.message, 'error')
     }
   }
 
   async function handleDeleteSource(source) {
-    if (!confirm(`确定要删除来源 "${source}" 的所有向量条目吗？`)) return
+    if (!(await confirm(`确定要删除来源 "${source}" 的所有向量条目吗？`))) return
     try {
       const entries = await listVectorEntries(source)
       for (const e of (entries.entries || [])) {
@@ -116,7 +121,7 @@ export default function DocumentManager({ onBack }) {
       clearSelection()
       await loadVectorData()
     } catch (err) {
-      alert('删除失败: ' + err.message)
+      showToast('删除失败: ' + err.message, 'error')
     }
   }
 
@@ -152,8 +157,8 @@ export default function DocumentManager({ onBack }) {
 
   async function handleBatchDelete() {
     const ids = selectedArray()
-    if (ids.length === 0) { alert('请先选中要删除的条目'); return }
-    if (!confirm(`确定要删除选中的 ${ids.length} 条向量条目吗？`)) return
+    if (ids.length === 0) { showToast('请先选中要删除的条目', 'warn'); return }
+    if (!(await confirm(`确定要删除选中的 ${ids.length} 条向量条目吗？`))) return
     try {
       for (const id of ids) {
         await deleteVectorEntry(id)
@@ -162,7 +167,7 @@ export default function DocumentManager({ onBack }) {
       clearSelection()
       await loadVectorData()
     } catch (err) {
-      alert('删除失败: ' + err.message)
+      showToast('删除失败: ' + err.message, 'error')
     }
   }
 
@@ -178,7 +183,7 @@ export default function DocumentManager({ onBack }) {
     <div style={s.container}>
       <div style={s.header}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <button style={s.backBtn} onClick={onBack}>← 返回对话</button>
+          <button style={s.backBtn} onClick={() => { if (onBack) onBack(); else navigate('/chat') }}>← 返回对话</button>
           <h2 style={s.title}>知识库管理</h2>
         </div>
         {tab === 'docs' && (

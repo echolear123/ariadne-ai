@@ -58,6 +58,10 @@ canvases/
 # Version snapshots (user content)
 versions/
 
+# Task data / sandbox workspace (user content)
+data/
+workspace/
+
 # Source documents (user content)
 source/*
 !source/source_manifest.py

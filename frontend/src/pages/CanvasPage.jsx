@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
 import { uploadImage, createImageNode, calcViewportCenter, uploadAndCreateNode, verifyImageAccessible, markdownImageSyntax } from '../imageManager'
 import { sendMessage, getConversation, cardAI, createNote, getCanvas, updateCanvas, callPlugin } from '../api.js'
 import { DRAW_COLORS, STROKE_WIDTHS, hitTestDrawing, drawingCenter, moveDrawing } from './canvas/drawing'
@@ -11,7 +12,10 @@ import VersionPanel from '../components/VersionPanel.jsx'
 // CanvasPage - Markdown 画布主组件（含绘图/标注/图片）
 // ================================================================
 
-export default function CanvasPage({ canvasId, onBack }) {
+export default function CanvasPage({ canvasId: canvasIdProp, onBack }) {
+  const navigate = useNavigate()
+  const { canvasId: routeCanvasId } = useParams()
+  const canvasId = canvasIdProp || routeCanvasId
   const [canvas, setCanvas] = useState({ id: canvasId, title: '', nodes: [], edges: [], drawings: [] })
   const [loading, setLoading] = useState(true)
   const [scale, setScale] = useState(1)
@@ -825,7 +829,14 @@ export default function CanvasPage({ canvasId, onBack }) {
 
       {/* 工具栏 */}
       <div style={styles.toolbar}>
-        <button onClick={async () => { await flushCanvasSave(); onBack() }} style={tbBtn}>← 聊天</button>
+        <button
+          onClick={async () => {
+            await flushCanvasSave()
+            if (onBack) onBack()
+            else navigate('/chat')
+          }}
+          style={tbBtn}
+        >← 聊天</button>
         <div style={{ flex: 1, textAlign: 'center', fontWeight: 600, fontSize: 14, color: '#0f3d2a' }}>
           {canvas.title || '画布'}
         </div>

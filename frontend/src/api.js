@@ -1,6 +1,6 @@
 const API_BASE = '/api'
 
-function authHeaders() {
+export function authHeaders() {
   const userId = localStorage.getItem('user_id')
   const headers = { 'Content-Type': 'application/json' }
   if (userId) headers['X-User-Id'] = userId
@@ -134,7 +134,7 @@ export async function deleteConversation(conversationId) {
   await fetch(`${API_BASE}/conversation/${conversationId}`, { method: 'DELETE', headers: authHeaders() })
 }
 
-export async function sendMessage(message, conversationId, onToken) {
+export async function sendMessage(message, conversationId, onToken, signal, references = [], options = {}) {
   const userId = localStorage.getItem('user_id') || 'default'
   const res = await fetch(`${API_BASE}/chat`, {
     method: 'POST',
@@ -142,8 +142,12 @@ export async function sendMessage(message, conversationId, onToken) {
     body: JSON.stringify({
       message,
       user_id: userId,
-      conversation_id: conversationId || null
-    })
+      conversation_id: conversationId || null,
+      references: references || [],
+      agent_id: options.agent_id || 'general',
+      force_local: !!options.force_local,
+    }),
+    signal
   })
 
   if (!res.ok) throw new Error(`请求失败: ${res.status}`)
@@ -153,6 +157,7 @@ export async function sendMessage(message, conversationId, onToken) {
   let buffer = ''
   let fullText = ''
   let resultConversationId = null
+  let routeMeta = null
 
   while (true) {
     const { done, value } = await reader.read()
@@ -181,6 +186,9 @@ export async function sendMessage(message, conversationId, onToken) {
         if (eventType === 'token' && data.text) {
           fullText += data.text
           if (onToken) onToken(data.text)
+        } else if (eventType === 'route') {
+          routeMeta = data
+          if (options.onRoute) options.onRoute(data)
         } else if (eventType === 'done') {
           resultConversationId = data.conversation_id
         }
@@ -190,7 +198,7 @@ export async function sendMessage(message, conversationId, onToken) {
     }
   }
 
-  return { answer: fullText, conversationId: resultConversationId }
+  return { answer: fullText, conversationId: resultConversationId, routeMeta }
 }
 
 // ============================================================
@@ -371,7 +379,6 @@ export async function reindexNotes() {
 // ============================================================
 // 向量库管理 API
 // ============================================================
-
 export async function listVectorEntries(source = '') {
   const params = source ? `?source=${encodeURIComponent(source)}` : ''
   const res = await fetch(`${API_BASE}/vector-entries${params}`, { headers: authHeaders() })
@@ -397,5 +404,100 @@ export async function getVectorStats() {
 
 export async function vectorOptimize() {
   const res = await fetch(`${API_BASE}/vector-optimize`, { method: 'POST', headers: authHeaders() })
+  return res.json()
+}
+
+// ============================================================
+// 优先级任务提醒 API
+// ============================================================
+
+export async function listTasks() {
+  const res = await fetch(`${API_BASE}/tasks`, { headers: authHeaders() })
+  if (!res.ok) return []
+  return res.json()
+}
+
+export async function createTask(task) {
+  const res = await fetch(`${API_BASE}/tasks`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify(task)
+  })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || '创建任务失败')
+  return data
+}
+
+export async function updateTask(taskId, patch) {
+  const res = await fetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}`, {
+    method: 'PATCH', headers: authHeaders(), body: JSON.stringify(patch)
+  })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || '更新任务失败')
+  return data
+}
+
+export async function deleteTask(taskId) {
+  const res = await fetch(`${API_BASE}/tasks/${encodeURIComponent(taskId)}`, {
+    method: 'DELETE', headers: authHeaders()
+  })
+  if (!res.ok) throw new Error('删除任务失败')
+  return res.json()
+}
+
+// ============================================================
+// 隔离控制台 API
+// ============================================================
+
+export async function getTerminalStatus() {
+  const res = await fetch(`${API_BASE}/terminal/status`, { headers: authHeaders() })
+  if (!res.ok) return { available: false, error: `HTTP ${res.status}` }
+  return res.json()
+}
+
+export async function sendTerminalInput(data) {
+  const res = await fetch(`${API_BASE}/terminal/input`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify({ data })
+  })
+  const result = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(result.error || `终端输入失败: ${res.status}`)
+  return result
+}
+
+// ============================================================
+// 系统设置 / 动态配置 API
+// ============================================================
+
+export async function getSettings() {
+  const res = await fetch(`${API_BASE}/settings`, { headers: authHeaders() })
+  if (!res.ok) throw new Error('读取系统设置失败')
+  return res.json()
+}
+
+export async function saveSettings(cfg) {
+  const res = await fetch(`${API_BASE}/settings`, {
+    method: 'PUT', headers: authHeaders(), body: JSON.stringify(cfg)
+  })
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || '保存系统设置失败')
+  return data
+}
+
+export async function testProvider(provider) {
+  const res = await fetch(`${API_BASE}/settings/test-provider`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify(provider)
+  })
+  const data = await res.json().catch(() => ({ ok: false, msg: `HTTP ${res.status}` }))
+  if (!res.ok) throw new Error(data.msg || data.error || '测试失败')
+  return data
+}
+
+export async function triggerIndex() {
+  const res = await fetch(`${API_BASE}/index`, { method: 'POST', headers: authHeaders() })
+  if (!res.ok) throw new Error('触发索引失败')
+  return res.json()
+}
+
+export async function reloadSkills() {
+  const res = await fetch(`${API_BASE}/reload`, { method: 'POST', headers: authHeaders() })
+  if (!res.ok) throw new Error('热重载 Skills 失败')
   return res.json()
 }

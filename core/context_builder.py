@@ -21,12 +21,17 @@ def build_context(schema: str,
                   manifest_context: str = "",
                   history_context: str = "",
                    plan_context: str = "",
-                   pdf_page_context: str = "") -> str:
+                   pdf_page_context: str = "",
+                   reference_context: str = "",
+                   agent_context: str = "") -> str:
     """组装最终注入 LLM 的完整上下文"""
     parts = []
 
     if schema:
         parts.append(f"【系统指令 - 必须严格遵守】\n{schema}")
+
+    if agent_context:
+        parts.append(agent_context)
 
     if plan_context:
         parts.append(plan_context)
@@ -42,6 +47,9 @@ def build_context(schema: str,
 
     if entity_context:
         parts.append(f"【实体字典参考】\n{entity_context}")
+
+    if reference_context:
+        parts.append(f"【用户显式引用 - 优先依据以下内容回答】\n{reference_context}")
 
     if memory_entries:
         sorted_entries = sorted(memory_entries, key=lambda e: e.priority)

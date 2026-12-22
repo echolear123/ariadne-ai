@@ -192,6 +192,8 @@ def create_agent(*,
         schema=schema,
         plugin_loader=plugin_loader,
         metadata={"fast_memory_dir": config.FAST_MEMORY_DIR},
+        notes=notes,
+        doc_reader=doc_reader,
         on_debug=on_debug,
         log=_system_log
     )
