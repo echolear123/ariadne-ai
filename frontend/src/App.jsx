@@ -1,12 +1,15 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
+import { lazy, Suspense, useState, useEffect } from 'react'
 import Login from './pages/Login.jsx'
 import Chat from './pages/Chat.jsx'
-import NotesPage from './pages/NotesPage.jsx'
-import CanvasPage from './pages/CanvasPage.jsx'
-import DocumentManager from './pages/DocumentManager.jsx'
-import SettingsPage from './pages/SettingsPage.jsx'
+import AppShell from './components/AppShell.jsx'
 import { FeedbackProvider } from './components/PixelFeedback.jsx'
-import { useState, useEffect } from 'react'
+
+// 路由级懒加载：首屏只加载登录/对话，其余按需加载
+const NotesPage = lazy(() => import('./pages/NotesPage.jsx'))
+const CanvasPage = lazy(() => import('./pages/CanvasPage.jsx'))
+const DocumentManager = lazy(() => import('./pages/DocumentManager.jsx'))
+const SettingsPage = lazy(() => import('./pages/SettingsPage.jsx'))
 
 // 全局像素风格 CSS
 const GLOBAL_CSS = `
@@ -58,13 +61,8 @@ const GLOBAL_CSS = `
   @keyframes slideInLeft { from { transform: translateX(-14px); opacity: .45; } to { transform: none; opacity: 1; } }
   @keyframes blink { 0%, 45% { opacity: 1; } 50%, 100% { opacity: 0; } }
 
-  /* 窄屏响应式 */
+  /* 窄屏响应式（气泡宽度） */
   @media (max-width: 900px) {
-    .ariadne-sidebar {
-      position: fixed; left: 0; top: 0; bottom: 0; z-index: 100;
-      box-shadow: 6px 0 0 #0f3d2a;
-    }
-    .ariadne-topbar { flex-wrap: wrap; gap: 6px; padding: 8px 12px; }
     .ariadne-bubble { max-width: 92% !important; }
   }
 `
@@ -102,11 +100,20 @@ export default function App() {
       <style>{GLOBAL_CSS}</style>
       <Routes>
         <Route path="/" element={<Navigate to="/chat" replace />} />
-        <Route path="/chat/:conversationId?" element={<Chat user={user} onLogout={handleLogout} />} />
-        <Route path="/notes/:noteId?" element={<NotesPage />} />
-        <Route path="/documents" element={<DocumentManager />} />
-        <Route path="/canvas/:canvasId" element={<CanvasPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
+        <Route element={<AppShell user={user} onLogout={handleLogout} />}>
+          <Route path="/chat/:conversationId?" element={<Chat user={user} />} />
+          <Route path="/notes/:noteId?" element={<NotesPage />} />
+          <Route path="/documents" element={<DocumentManager />} />
+          <Route path="/settings" element={<SettingsPage />} />
+        </Route>
+        <Route
+          path="/canvas/:canvasId"
+          element={
+            <Suspense fallback={<div className="page-loading" role="status">加载画布中…</div>}>
+              <CanvasPage />
+            </Suspense>
+          }
+        />
         <Route path="*" element={<Navigate to="/chat" replace />} />
       </Routes>
     </FeedbackProvider>

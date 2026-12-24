@@ -7,8 +7,8 @@ import VersionPanel from '../components/VersionPanel.jsx'
 import { useFeedback } from '../components/PixelFeedback.jsx'
 
 const s = {
-  page: { height: '100vh', display: 'flex', flexDirection: 'column', background: '#eaf6f0' },
-  header: { padding: '12px 20px', background: '#fff', borderBottom: '4px solid #0f3d2a', display: 'flex', alignItems: 'center', gap: 10 },
+  page: { height: '100%', display: 'flex', flexDirection: 'column', background: '#eaf6f0' },
+  header: { padding: '12px 20px', background: '#fff', borderBottom: '4px solid #0f3d2a', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
   title: { fontSize: 16, fontWeight: 600, color: '#0f3d2a', marginRight: 6 },
   body: { flex: 1, display: 'flex', minHeight: 0 },
   sidebar: { width: 300, minWidth: 240, borderRight: '4px solid #0f3d2a', background: '#f4f9f4', display: 'flex', flexDirection: 'column' },
@@ -53,7 +53,7 @@ function tagsToText(tags) {
   return (tags || []).join(', ')
 }
 
-export default function NotesPage({ onBack }) {
+export default function NotesPage() {
   const navigate = useNavigate()
   const { noteId } = useParams()
   const { showToast, confirm } = useFeedback()
@@ -326,23 +326,25 @@ export default function NotesPage({ onBack }) {
   }
 
   return (
-    <div style={s.page}>
+    <div style={s.page} className="notes-page">
       <div style={s.header}>
-        <button style={btn} onClick={() => { if (onBack) onBack(); else navigate('/chat') }}>← 返回对话</button>
         <span style={s.title}>我的笔记</span>
         <button style={greenBtn} onClick={newNote}>+ 新建笔记</button>
         <button style={blueBtn} onClick={syncNotes}>同步索引</button>
         <span style={{ marginLeft: 'auto', fontSize: 11, color: '#666' }}>{notes.length} 篇 · Markdown 存储</span>
       </div>
 
-      <div style={s.body}>
-        <aside style={s.sidebar}>
+      <div style={s.body} className="notes-body">
+        <aside style={s.sidebar} className="notes-sidebar">
           <div style={s.sidebarTop}>
+            <label className="sr-only" htmlFor="notes-search">搜索笔记</label>
             <input
+              id="notes-search"
               style={s.search}
-              placeholder="搜索：关键词或语义..."
+              placeholder="搜索：关键词或语义…"
               value={query}
               onChange={e => setQuery(e.target.value)}
+              autoComplete="off"
             />
             {tagOptions.length > 0 && (
               <div style={s.tagBar}>
@@ -383,7 +385,7 @@ export default function NotesPage({ onBack }) {
           </div>
         </aside>
 
-        <main style={s.editor}>
+        <main style={s.editor} className="notes-editor">
           <div style={s.editorHead}>
             <input
               style={s.titleInput}

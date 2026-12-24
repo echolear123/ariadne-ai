@@ -43,18 +43,25 @@ export default function MentionPicker({ items, query, onSelect, onClose }) {
   if (!filtered.length) return null
 
   return (
-    <div style={{
-      position: 'absolute', bottom: '100%', left: 20, marginBottom: 8, width: 320, maxHeight: 240,
-      overflowY: 'auto', background: '#fff', border: '3px solid #0f3d2a',
-      boxShadow: '4px 4px 0 #0f3d2a', borderRadius: 6, zIndex: 500,
-      animation: 'fadeIn .12s ease',
-    }}>
+    <div
+      role="listbox"
+      aria-label="引用候选"
+      style={{
+        position: 'absolute', bottom: '100%', left: '50%', transform: 'translateX(-50%)',
+        marginBottom: 8, width: 360, maxWidth: '92vw', maxHeight: 240,
+        overflowY: 'auto', background: '#fff', border: '3px solid #0f3d2a',
+        boxShadow: '4px 4px 0 #0f3d2a', borderRadius: 6, zIndex: 500,
+        animation: 'fadeIn .12s ease', overscrollBehavior: 'contain',
+      }}
+    >
       <div style={{ padding: '4px 10px', fontSize: 11, color: '#555', borderBottom: '2px solid #eaf6f0', position: 'sticky', top: 0, background: '#fff' }}>
         选择要引用的知识库文档或笔记 (↑↓ 选择 / Enter 确认 / Esc 关闭)
       </div>
       {filtered.map((item, i) => (
         <div
           key={`${item.type}-${item.id}`}
+          role="option"
+          aria-selected={i === safeIdx}
           onMouseDown={e => { e.preventDefault(); onSelect(item) }}
           style={{
             padding: '7px 10px', cursor: 'pointer', fontSize: 13, display: 'flex', alignItems: 'center', gap: 8,

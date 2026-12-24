@@ -8,35 +8,36 @@ import TerminalDrawer from '../components/TerminalDrawer.jsx'
 import TaskCardPanel from '../components/TaskCardPanel.jsx'
 import MarkdownEngine from '../markdown/MarkdownEngine.jsx'
 import { useFeedback } from '../components/PixelFeedback.jsx'
-import { listConversations, getConversation, deleteConversation, sendMessage, saveAnswerAsNote, listDocuments, listNotes, getSettings } from '../api.js'
+import {
+  listConversations, getConversation, deleteConversation, sendMessage,
+  saveAnswerAsNote, listDocuments, listNotes, getSettings,
+} from '../api.js'
 
-// --- 样式定义 (放在顶层，组件和渲染函数都可引用) ---
-
-const s = {
-  layout: { display: 'flex', height: '100vh' },
-  main: { flex: 1, display: 'flex', flexDirection: 'column', background: '#eaf6f0', minWidth: 0 },
-  topBar: { padding: '12px 20px', background: '#fff', borderBottom: '4px solid #0f3d2a', display: 'flex', alignItems: 'center', gap: 12 },
-  logoutBtn: { marginLeft: 'auto', padding: '4px 12px', fontSize: 12, background: '#fee2e2', color: '#dc2626', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' },
-  chatArea: { flex: 1, overflowY: 'auto', padding: '16px 24px' },
-  welcome: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%' },
-  row: { display: 'flex', marginBottom: 12 },
-  bubble: { maxWidth: '75%', padding: '10px 14px', borderRadius: 8, border: '3px solid #0f3d2a', boxShadow: '3px 3px 0px #0f3d2a', overflowX: 'auto' },
-  inputBar: { padding: '10px 20px', background: '#fff', borderTop: '4px solid #0f3d2a', display: 'flex', gap: 8, alignItems: 'flex-end' },
-  textInput: { flex: 1, padding: '12px 14px', border: '3px solid #bce1ce', borderRadius: 6, fontSize: 14, outline: 'none', boxShadow: 'inset 2px 2px 0px #eaf6f0', color: '#0f3d2a' },
-  sendBtn: { padding: '12px 24px', background: '#476aed', color: '#fff', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', fontSize: 14, fontWeight: 500, boxShadow: '4px 4px 0px #0f3d2a' },
+const BUBBLE_BASE = {
+  padding: '10px 14px', borderRadius: 8, border: '3px solid #0f3d2a',
+  boxShadow: '3px 3px 0 #0f3d2a', overflowX: 'auto',
 }
 
-const pluginBtn = { padding: '5px 14px', fontSize: 13, background: '#e0e7ff', color: '#3730a3', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' }
-const canvasBtn = { padding: '5px 14px', fontSize: 13, background: '#fef3c7', color: '#92400e', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' }
-const docMgrBtn = { padding: '5px 14px', fontSize: 13, background: '#d1fae5', color: '#065f46', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' }
-const notesBtn = { padding: '5px 14px', fontSize: 13, background: '#fce7f3', color: '#9d174d', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' }
-const terminalBtn = { padding: '5px 14px', fontSize: 13, background: '#dcfce7', color: '#14532d', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' }
-const taskBtn = { padding: '5px 14px', fontSize: 13, background: '#fef3c7', color: '#92400e', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' }
-const settingsBtn = { padding: '5px 12px', fontSize: 13, background: '#e5e7eb', color: '#0f3d2a', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' }
-const agentSelect = {
-  padding: '4px 8px', fontSize: 12, color: '#0f3d2a', background: '#f4f9f4',
-  border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', outline: 'none', maxWidth: 140,
-}
+const SUGGESTIONS = [
+  {
+    icon: '🔎',
+    title: '总结我的笔记',
+    text: '帮我总结一下我的笔记，列出核心主题、最近更新和值得继续深挖的问题。',
+    tag: '个人笔记',
+  },
+  {
+    icon: '📚',
+    title: '解读知识库文档',
+    text: '请基于知识库里的文档，提炼关键结论并标明出处。',
+    tag: '知识库',
+  },
+  {
+    icon: '🧩',
+    title: '关联对比',
+    text: '把我最近的笔记和知识库文档做关联对比，找出共同点与差异。',
+    tag: '跨来源检索',
+  },
+]
 
 function RouteBadge({ route }) {
   if (!route) return null
@@ -61,14 +62,19 @@ function RouteBadge({ route }) {
     </span>
   )
 }
-const saveNoteBtn = { marginTop: 8, padding: '3px 10px', fontSize: 11, background: '#f4f9f4', color: '#0f3d2a', border: '2px solid #0f3d2a', borderRadius: 4, cursor: 'pointer', boxShadow: '1px 1px 0px #0f3d2a' }
 
-// --- 消息气泡组件 ---
+const saveNoteBtn = {
+  marginTop: 8, padding: '3px 10px', fontSize: 11, background: '#f4f9f4', color: '#0f3d2a',
+  border: '2px solid #0f3d2a', borderRadius: 4, cursor: 'pointer', boxShadow: '1px 1px 0 #0f3d2a',
+}
 
 function MessageBubble({ role, content, onSave, saved, route }) {
   if (role === 'user') {
     return (
-      <div className="ariadne-bubble" style={{ ...s.bubble, background: '#476aed', color: '#fff', borderBottomRightRadius: 3 }}>
+      <div
+        className="ariadne-bubble"
+        style={{ ...BUBBLE_BASE, maxWidth: '78%', background: '#476aed', color: '#fff', borderBottomRightRadius: 3 }}
+      >
         <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 13.5, lineHeight: 1.65 }}>
           {content}
         </div>
@@ -76,7 +82,10 @@ function MessageBubble({ role, content, onSave, saved, route }) {
     )
   }
   return (
-    <div className="ariadne-bubble" style={{ ...s.bubble, background: '#fff', color: '#0f3d2a', borderBottomLeftRadius: 3 }}>
+    <div
+      className="ariadne-bubble msg-bubble-agent"
+      style={{ ...BUBBLE_BASE, maxWidth: '100%', flex: 1, minWidth: 0, background: '#fff', color: '#0f3d2a', borderBottomLeftRadius: 3 }}
+    >
       {route && (
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
           <RouteBadge route={route} />
@@ -84,7 +93,7 @@ function MessageBubble({ role, content, onSave, saved, route }) {
       )}
       <MarkdownEngine content={content} variant="chat" />
       {onSave && (
-        <button style={saveNoteBtn} onClick={onSave} disabled={saved}>
+        <button type="button" style={saveNoteBtn} onClick={onSave} disabled={saved}>
           {saved ? '✓ 已存为笔记' : '存为笔记'}
         </button>
       )}
@@ -92,14 +101,21 @@ function MessageBubble({ role, content, onSave, saved, route }) {
   )
 }
 
-// --- 聊天主页面 ---
+function MessageRow({ role, children }) {
+  return (
+    <div className={`msg-row ${role}`}>
+      {role === 'agent' && <span className="msg-avatar" aria-hidden="true">✦</span>}
+      {children}
+    </div>
+  )
+}
 
 const blinkStyle = {
   display: 'inline-block', width: 6, height: 13, background: '#476aed',
   marginLeft: 4, verticalAlign: 'middle', animation: 'blink 1s infinite',
 }
 
-export default function Chat({ user, onLogout }) {
+export default function Chat({ user }) {
   const navigate = useNavigate()
   const { conversationId } = useParams()
   const { showToast } = useFeedback()
@@ -121,9 +137,9 @@ export default function Chat({ user, onLogout }) {
   const [terminalOpen, setTerminalOpen] = useState(false)
   const [showTasks, setShowTasks] = useState(false)
   const [savedNotes, setSavedNotes] = useState({})
-  const [mentionPool, setMentionPool] = useState([]) // [{ id, title, type: 'doc' | 'note' }]
+  const [mentionPool, setMentionPool] = useState([])
   const [selectedRefs, setSelectedRefs] = useState([])
-  const [mentionQuery, setMentionQuery] = useState(null) // null 关闭，string 过滤中
+  const [mentionQuery, setMentionQuery] = useState(null)
   const messagesEnd = useRef(null)
   const inputRef = useRef(null)
   const abortRef = useRef(null)
@@ -244,6 +260,17 @@ export default function Chat({ user, onLogout }) {
     }, 0)
   }
 
+  function applySuggestion(text) {
+    setInput(text)
+    requestAnimationFrame(() => {
+      const el = inputRef.current
+      if (!el) return
+      el.focus()
+      el.style.height = 'auto'
+      el.style.height = Math.min(el.scrollHeight, 160) + 'px'
+    })
+  }
+
   function stopStream() {
     streamSeqRef.current += 1
     if (abortRef.current) {
@@ -275,6 +302,7 @@ export default function Chat({ user, onLogout }) {
     setSavedNotes({})
     setSelectedRefs([])
     setMentionQuery(null)
+    if (window.innerWidth < 900) setCollapsed(true)
     if (conversationId) navigate('/chat')
   }
 
@@ -378,8 +406,13 @@ export default function Chat({ user, onLogout }) {
     }
   }
 
+  const currentConv = conversations.find(c => c.conversation_id === activeId)
+  const title = currentConv?.title || (activeId ? '对话' : '新对话')
+  const turnCount = messages.filter(m => m.role === 'user').length
+  const isEmpty = messages.length === 0 && !streaming && !thinking
+
   return (
-    <div style={s.layout}>
+    <div className="chat-workspace">
       <Sidebar
         conversations={conversations}
         activeId={activeId}
@@ -389,32 +422,64 @@ export default function Chat({ user, onLogout }) {
         collapsed={collapsed}
         onToggle={() => setCollapsed(v => !v)}
       />
-      <div style={s.main}>
+      {!collapsed && (
         <div
-          className="ariadne-topbar"
-          style={{ ...s.topBar, paddingLeft: collapsed ? 58 : 20 }}
-        >
-          <span style={{ fontWeight: 600, color: '#0f3d2a', fontSize: 15 }}>Ariadne AI</span>
-          <button style={pluginBtn} onClick={() => setShowPlugins(true)}>插件库</button>
-          <button style={canvasBtn} onClick={() => setShowCanvases(!showCanvases)}>画布</button>
-          <button style={notesBtn} onClick={() => navigate('/notes')}>我的笔记</button>
-          <button style={docMgrBtn} onClick={() => navigate('/documents')}>知识库管理</button>
-          <button style={terminalBtn} onClick={() => setTerminalOpen(v => !v)}>💻 控制台</button>
-          <button style={taskBtn} onClick={() => setShowTasks(v => !v)}>📌 任务卡</button>
-          <select
-            style={agentSelect}
-            value={agentId}
-            onChange={e => selectAgent(e.target.value)}
-            title="选择 Agent 角色"
-          >
-            {(agents.length ? agents : [{ id: 'general', name: '通用助手' }]).map(a => (
-              <option key={a.id} value={a.id}>{a.name || a.id}</option>
-            ))}
-          </select>
-          <button style={settingsBtn} onClick={() => navigate('/settings')} title="系统设置">⚙ 设置</button>
-          <span style={{ fontSize: 12, color: '#555', marginLeft: 'auto' }}>{user.username}</span>
-          <button style={s.logoutBtn} onClick={onLogout}>退出</button>
-        </div>
+          className="chat-sidebar-backdrop"
+          onClick={() => setCollapsed(true)}
+          aria-hidden="true"
+        />
+      )}
+
+      <div className="chat-main">
+        <header className="chat-header">
+          <div className="chat-header-left">
+            <button
+              type="button"
+              className="chat-icon-btn"
+              onClick={() => setCollapsed(v => !v)}
+              aria-label={collapsed ? '展开对话列表' : '收起对话列表'}
+              title={collapsed ? '展开对话列表' : '收起对话列表'}
+            >☰</button>
+            <div className="chat-title-block">
+              <h1 className="chat-title">{title}</h1>
+              <div className="chat-subtitle">{activeId ? `${turnCount} 轮对话` : '开始新的提问'}</div>
+            </div>
+          </div>
+
+          <div className="chat-tools">
+            <button type="button" className="chat-tool-btn plugin" onClick={() => setShowPlugins(true)}>插件库</button>
+            <button
+              type="button"
+              className={`chat-tool-btn canvas${showCanvases ? ' active' : ''}`}
+              onClick={() => setShowCanvases(v => !v)}
+              aria-expanded={showCanvases}
+            >画布</button>
+            <button
+              type="button"
+              className={`chat-tool-btn terminal${terminalOpen ? ' active' : ''}`}
+              onClick={() => setTerminalOpen(v => !v)}
+              aria-pressed={terminalOpen}
+            >💻 控制台</button>
+            <button
+              type="button"
+              className={`chat-tool-btn task${showTasks ? ' active' : ''}`}
+              onClick={() => setShowTasks(v => !v)}
+              aria-pressed={showTasks}
+            >📌 任务卡</button>
+            <label className="sr-only" htmlFor="agent-select">Agent 角色</label>
+            <select
+              id="agent-select"
+              className="chat-agent-select"
+              value={agentId}
+              onChange={e => selectAgent(e.target.value)}
+              title="选择 Agent 角色"
+            >
+              {(agents.length ? agents : [{ id: 'general', name: '通用助手' }]).map(a => (
+                <option key={a.id} value={a.id}>{a.name || a.id}</option>
+              ))}
+            </select>
+          </div>
+        </header>
 
         {showPlugins && (
           <PluginLibrary
@@ -424,68 +489,114 @@ export default function Chat({ user, onLogout }) {
         )}
 
         {showCanvases && (
-          <div style={{
-            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999,
-            background: 'rgba(0,0,0,0.3)', display: 'flex', justifyContent: 'center', alignItems: 'center'
-          }} onClick={() => setShowCanvases(false)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Markdown 画布列表"
+            style={{
+              position: 'fixed', inset: 0, zIndex: 999,
+              background: 'rgba(15, 61, 42, 0.32)', display: 'flex', justifyContent: 'center', alignItems: 'center',
+              overscrollBehavior: 'contain',
+            }}
+            onClick={() => setShowCanvases(false)}
+          >
             <div
               onClick={e => e.stopPropagation()}
-              style={{ width: 400, maxHeight: '70vh', background: '#fff', borderRadius: 8, overflow: 'hidden', display: 'flex', flexDirection: 'column', border: '4px solid #0f3d2a', boxShadow: '8px 8px 0px #0f3d2a' }}
+              style={{
+                width: 400, maxWidth: '92vw', maxHeight: '70vh', background: '#fff', borderRadius: 8, overflow: 'hidden',
+                display: 'flex', flexDirection: 'column', border: '4px solid #0f3d2a', boxShadow: '8px 8px 0 #0f3d2a',
+                animation: 'fadeIn .14s ease',
+              }}
             >
               <div style={{ padding: '10px 14px', borderBottom: '4px solid #0f3d2a', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontWeight: 600, fontSize: 14, color: '#0f3d2a' }}>Markdown 画布</span>
-                <button onClick={() => setShowCanvases(false)} style={{ border: '2px solid #0f3d2a', background: '#fff', fontSize: 14, cursor: 'pointer', color: '#0f3d2a', borderRadius: 4, width: 24, height: 24 }}>x</button>
+                <button
+                  type="button"
+                  aria-label="关闭画布列表"
+                  onClick={() => setShowCanvases(false)}
+                  style={{ border: '2px solid #0f3d2a', background: '#fff', fontSize: 14, cursor: 'pointer', color: '#0f3d2a', borderRadius: 4, width: 24, height: 24 }}
+                >×</button>
               </div>
               <CanvasList onSelect={id => { setShowCanvases(false); navigate(`/canvas/${id}`) }} />
             </div>
           </div>
         )}
 
-        <div style={s.chatArea}>
-          {messages.length === 0 && !streaming && !thinking && (
-            <div style={s.welcome}>
-              <div style={{ fontSize: 36, marginBottom: 8, color: '#eb7a7a', textShadow: '2px 2px 0px #bce1ce' }}>Ariadne AI</div>
-              <div style={{ color: '#555', fontSize: 14, fontWeight: 'bold' }}>循此红线，洞见万卷</div>
-            </div>
-          )}
-          {messages.map((m, i) => (
-            <div key={i} style={{ ...s.row, justifyContent: m.role === 'user' ? 'flex-end' : 'flex-start' }}>
-              <MessageBubble
-                role={m.role}
-                content={m.content}
-                route={m.route}
-                onSave={m.role === 'agent' ? () => handleSaveNote(i, m.content) : null}
-                saved={!!savedNotes[i]}
-              />
-            </div>
-          ))}
-
-          {thinking && !streaming && (
-            <div style={{ ...s.row, justifyContent: 'flex-start' }}>
-              <div className="ariadne-bubble" style={{ ...s.bubble, background: '#fff', color: '#0f3d2a', borderBottomLeftRadius: 3 }}>
-                <span style={{ color: '#555', fontSize: 13 }}>思考中</span>
-                <span style={blinkStyle} />
+        <main
+          className="chat-stream"
+          role="log"
+          aria-live="polite"
+          aria-label="对话消息"
+        >
+          <div className="chat-stream-inner">
+            {isEmpty && (
+              <div className="chat-welcome">
+                <div className="chat-welcome-title">Ariadne AI</div>
+                <div className="chat-welcome-sub">循此红线，洞见万卷 · {user?.username || '访客'}</div>
+                <div className="chat-suggestions">
+                  {SUGGESTIONS.map(s => (
+                    <button
+                      key={s.title}
+                      type="button"
+                      className="chat-suggestion"
+                      onClick={() => applySuggestion(s.text)}
+                    >
+                      <span className="chat-suggestion-title">
+                        <span aria-hidden="true">{s.icon}</span>{s.title}
+                      </span>
+                      <span className="chat-suggestion-text">{s.text}</span>
+                      <span className="chat-suggestion-tag">{s.tag}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {streaming && (
-            <div style={{ ...s.row, justifyContent: 'flex-start' }}>
-              <div className="ariadne-bubble" style={{ ...s.bubble, background: '#fff', color: '#0f3d2a', borderBottomLeftRadius: 3 }}>
-                {streamingRoute && (
-                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
-                    <RouteBadge route={streamingRoute} />
-                  </div>
-                )}
-                <MarkdownEngine content={streaming} variant="chat" />
-                <span style={blinkStyle} />
-              </div>
-            </div>
-          )}
-          <div ref={messagesEnd} />
-        </div>
+            {messages.map((m, i) => (
+              <MessageRow key={i} role={m.role}>
+                <MessageBubble
+                  role={m.role}
+                  content={m.content}
+                  route={m.route}
+                  onSave={m.role === 'agent' ? () => handleSaveNote(i, m.content) : null}
+                  saved={!!savedNotes[i]}
+                />
+              </MessageRow>
+            ))}
 
-        <div style={{ position: 'relative', background: '#fff', borderTop: '4px solid #0f3d2a' }}>
+            {thinking && !streaming && (
+              <MessageRow role="agent">
+                <div
+                  className="ariadne-bubble"
+                  style={{ ...BUBBLE_BASE, maxWidth: '100%', background: '#fff', color: '#0f3d2a', borderBottomLeftRadius: 3 }}
+                >
+                  <span style={{ color: '#55665d', fontSize: 13 }}>思考中</span>
+                  <span style={blinkStyle} />
+                </div>
+              </MessageRow>
+            )}
+
+            {streaming && (
+              <MessageRow role="agent">
+                <div
+                  className="ariadne-bubble"
+                  style={{ ...BUBBLE_BASE, maxWidth: '100%', flex: 1, minWidth: 0, background: '#fff', color: '#0f3d2a', borderBottomLeftRadius: 3 }}
+                >
+                  {streamingRoute && (
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
+                      <RouteBadge route={streamingRoute} />
+                    </div>
+                  )}
+                  <MarkdownEngine content={streaming} variant="chat" />
+                  <span style={blinkStyle} />
+                </div>
+              </MessageRow>
+            )}
+            <div ref={messagesEnd} />
+          </div>
+        </main>
+
+        <div className="chat-composer-wrap">
           {mentionQuery !== null && (
             <MentionPicker
               items={mentionPool}
@@ -495,66 +606,74 @@ export default function Chat({ user, onLogout }) {
             />
           )}
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, padding: '6px 20px 0', background: '#fff' }}>
-            <label
-              title="开启后强制使用本地模型，不发送数据到云端"
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, cursor: 'pointer',
-                color: forceLocal ? '#dc2626' : '#555', fontWeight: forceLocal ? 700 : 400,
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={forceLocal}
-                onChange={e => toggleForceLocal(e.target.checked)}
+          <div className="composer-card">
+            <div className="composer-meta">
+              <label
+                className={`composer-toggle${forceLocal ? ' on' : ''}`}
+                title="开启后强制使用本地模型，不发送数据到云端"
+              >
+                <input
+                  type="checkbox"
+                  checked={forceLocal}
+                  onChange={e => toggleForceLocal(e.target.checked)}
+                />
+                🔒 仅本地
+              </label>
+              {selectedRefs.map(r => (
+                <span key={`${r.type}-${r.id}`} className={`ref-chip ${r.type}`}>
+                  <span className="ref-chip-text">@{r.title}</span>
+                  <button
+                    type="button"
+                    className="ref-chip-remove"
+                    aria-label={`移除引用 ${r.title}`}
+                    onClick={() => setSelectedRefs(prev => prev.filter(x => !(x.id === r.id && x.type === r.type)))}
+                  >×</button>
+                </span>
+              ))}
+            </div>
+
+            <div className="composer-input-row">
+              <label className="sr-only" htmlFor="chat-input">输入问题</label>
+              <textarea
+                id="chat-input"
+                ref={inputRef}
+                className="composer-textarea"
+                rows={1}
+                placeholder="输入问题… 输入 @ 可引用笔记或文档"
+                value={input}
+                onChange={handleInputChange}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault()
+                    handleSend()
+                  }
+                }}
+                autoFocus={typeof window !== 'undefined' && window.innerWidth >= 900}
               />
-              🔒 仅本地
-            </label>
-            {selectedRefs.map(r => (
-              <span key={`${r.type}-${r.id}`} style={{
-                fontSize: 12, padding: '2px 8px', borderRadius: 4, border: '2px solid #0f3d2a',
-                background: r.type === 'doc' ? '#d1fae5' : '#fce7f3',
-                display: 'inline-flex', alignItems: 'center', gap: 6, color: '#0f3d2a',
-                maxWidth: 260,
-              }}>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>@{r.title}</span>
+              {sending ? (
                 <button
                   type="button"
-                  onClick={() => setSelectedRefs(prev => prev.filter(x => !(x.id === r.id && x.type === r.type)))}
-                  style={{ border: 'none', background: 'transparent', cursor: 'pointer', fontWeight: 700, padding: 0, color: '#0f3d2a' }}
-                >×</button>
-              </span>
-            ))}
+                  className="composer-send composer-stop"
+                  onClick={() => abortRef.current?.abort()}
+                >停止</button>
+              ) : (
+                <button
+                  type="button"
+                  className="composer-send"
+                  onClick={handleSend}
+                  disabled={!input.trim()}
+                >发送</button>
+              )}
+            </div>
           </div>
 
-          <div style={{ ...s.inputBar, borderTop: '3px dashed #bce1ce' }}>
-            <textarea
-              ref={inputRef}
-              rows={1}
-              style={{ ...s.textInput, resize: 'none', maxHeight: 160, lineHeight: 1.5, overflowY: 'auto' }}
-              placeholder="输入问题... 输入 @ 可引用笔记/文档 (Enter 发送，Shift+Enter 换行)"
-              value={input}
-              onChange={handleInputChange}
-              onKeyDown={e => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  handleSend()
-                }
-              }}
-              disabled={sending}
-              autoFocus
-            />
-            {sending ? (
-              <button
-                style={{ ...s.sendBtn, background: '#dc2626' }}
-                onClick={() => abortRef.current?.abort()}
-              >停止</button>
-            ) : (
-              <button style={s.sendBtn} onClick={handleSend}>发送</button>
-            )}
+          <div className="composer-hint">
+            <span>Enter 发送 · Shift+Enter 换行</span>
+            <span>@ 引用笔记 / 文档</span>
           </div>
         </div>
       </div>
+
       <TerminalDrawer open={terminalOpen} onClose={() => setTerminalOpen(false)} />
       <TaskCardPanel
         open={showTasks}

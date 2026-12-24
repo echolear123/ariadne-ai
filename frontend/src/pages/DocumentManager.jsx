@@ -1,5 +1,4 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
   listDocuments, uploadDocument, deleteDocument, updateDocumentNotes, getDownloadUrl,
   listVectorEntries, deleteVectorEntry, getVectorStats, vectorOptimize
@@ -7,8 +6,8 @@ import {
 import { useFeedback } from '../components/PixelFeedback.jsx'
 
 const s = {
-  container: { padding: '24px 32px', maxWidth: 1200, margin: '0 auto', background: '#eaf6f0', minHeight: '100vh' },
-  header: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 },
+  container: { padding: '22px 28px 32px', background: '#eaf6f0', height: '100%', overflowY: 'auto', boxSizing: 'border-box' },
+  header: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 },
   title: { fontSize: 22, fontWeight: 600, color: '#0f3d2a', margin: 0 },
   backBtn: { padding: '6px 14px', fontSize: 12, background: '#fff', color: '#0f3d2a', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' },
   tabs: { display: 'flex', gap: 0, marginBottom: 20, borderBottom: '3px solid #bce1ce' },
@@ -26,8 +25,7 @@ const s = {
   sourceTitle: { fontSize: 13, fontWeight: 600, color: '#0f3d2a', marginBottom: 6, padding: '4px 8px', background: '#eaf6f0', borderRadius: 4, border: '2px solid #bce1ce', display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
 }
 
-export default function DocumentManager({ onBack }) {
-  const navigate = useNavigate()
+export default function DocumentManager() {
   const { showToast, confirm } = useFeedback()
   const [tab, setTab] = useState('docs') // 'docs' | 'vectors'
   const [docs, setDocs] = useState([])
@@ -180,11 +178,11 @@ export default function DocumentManager({ onBack }) {
   }
 
   return (
-    <div style={s.container}>
+    <div style={s.container} className="doc-page">
       <div style={s.header}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <button style={s.backBtn} onClick={() => { if (onBack) onBack(); else navigate('/chat') }}>← 返回对话</button>
-          <h2 style={s.title}>知识库管理</h2>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+          <h1 style={{ ...s.title, margin: 0 }}>知识库管理</h1>
+          <span style={{ fontSize: 11.5, color: '#67776e' }}>上传文档、维护备注与管理向量索引</span>
         </div>
         {tab === 'docs' && (
           <div>

@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import {
   getSettings, saveSettings, testProvider, triggerIndex, reloadSkills, reindexNotes
 } from '../api.js'
@@ -27,8 +26,7 @@ const cardStyle = {
   padding: 16, marginBottom: 16, borderRadius: 8,
 }
 
-export default function SettingsPage({ onBack }) {
-  const navigate = useNavigate()
+export default function SettingsPage() {
   const { showToast, confirm } = useFeedback()
   const [tab, setTab] = useState('providers')
   const [cfg, setCfg] = useState(null)
@@ -158,8 +156,8 @@ export default function SettingsPage({ onBack }) {
 
   if (!cfg) {
     return (
-      <div style={{ height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#eaf6f0', color: '#0f3d2a' }}>
-        加载配置中...
+      <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#eaf6f0', color: '#0f3d2a' }}>
+        加载配置中…
       </div>
     )
   }
@@ -167,13 +165,12 @@ export default function SettingsPage({ onBack }) {
   const providerIds = Object.keys(cfg.providers || {})
 
   return (
-    <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: '#eaf6f0' }}>
-      <div style={{
+    <div className="settings-page" style={{ height: '100%', display: 'flex', flexDirection: 'column', background: '#eaf6f0' }}>
+      <div className="settings-header" style={{
         padding: '12px 20px', background: '#fff', borderBottom: '4px solid #0f3d2a',
         display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap',
       }}>
-        <button style={BTN} onClick={() => { if (onBack) onBack(); else navigate('/chat') }}>← 返回</button>
-        <strong style={{ color: '#0f3d2a', fontSize: 16, marginRight: 4 }}>⚙ 系统设置</strong>
+        <h1 style={{ color: '#0f3d2a', fontSize: 16, margin: 0, marginRight: 4 }}>系统设置</h1>
         {TABS.map(t => (
           <button
             key={t.id}
@@ -194,8 +191,8 @@ export default function SettingsPage({ onBack }) {
         >{saving ? '保存中...' : '保存并热生效'}</button>
       </div>
 
-      <div style={{ flex: 1, overflowY: 'auto', padding: 20 }}>
-        <div style={{ maxWidth: 900 }}>
+      <div className="settings-content" style={{ flex: 1, overflowY: 'auto', padding: 20 }}>
+        <div style={{ maxWidth: 960, margin: '0 auto' }}>
 
           {tab === 'providers' && (
             <>
