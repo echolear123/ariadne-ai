@@ -88,8 +88,12 @@ static/uploads/
 # Reference source (read-only; never copied into business code)
 .ref/
 
-# Ariadne Library
-library/
-library-user.db*
-bin/
-engines/ebook-core/bin/
+# Ariadne Library (仅忽略项目根的运行数据与构建产物，避免误伤源码目录)
+/library/
+/library-user.db*
+/bin/
+/engines/ebook-core/bin/
+/fast_memory/source_manifest_library.json
+
+# Test caches
+.pytest_cache/

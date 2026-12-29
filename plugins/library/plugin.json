@@ -1,0 +1,117 @@
+{
+  "name": "library",
+  "version": "1.0.0",
+  "description": "Ariadne Library - 电子书库检索、章节阅读、元数据维护、RAG 入库与笔记/画布联动",
+  "author": "AI Agent",
+  "tools": [
+    {
+      "name": "library_search",
+      "description": "使用 Calibre 风格 DSL 检索书库（支持 title/author/tag/series/isbn/format/rating/pubdate/identifier/has:cover 以及 text: 全文检索）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {"type": "string", "description": "DSL 查询串"},
+          "limit": {"type": "integer", "description": "返回数量 (默认 5，最大 50)"}
+        },
+        "required": ["query"]
+      }
+    },
+    {
+      "name": "library_get_book",
+      "description": "获取指定书目的完整元数据与格式文件清单",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {"type": "integer", "description": "书目 ID"}
+        },
+        "required": ["book_id"]
+      }
+    },
+    {
+      "name": "library_read_chapter",
+      "description": "读取书籍指定章节正文；未指定章节时优先使用当前阅读进度章节，否则读取第一章",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {"type": "integer", "description": "书目 ID"},
+          "chapter_id": {"type": "string", "description": "章节 ID (可选)"},
+          "format": {"type": "string", "description": "格式 EPUB/PDF/TXT/MD/MOBI/AZW3/CBZ (可选)"},
+          "max_chars": {"type": "integer", "description": "返回正文最大字符数 (默认 4000)"}
+        },
+        "required": ["book_id"]
+      }
+    },
+    {
+      "name": "library_update_metadata",
+      "description": "更新书目元数据（标题、作者、标签、系列、评分、ISBN、简介等）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {"type": "integer", "description": "书目 ID"},
+          "patch": {"type": "object", "description": "JSON Merge Patch 元数据字段"}
+        },
+        "required": ["book_id", "patch"]
+      }
+    },
+    {
+      "name": "library_ingest_rag",
+      "description": "将书籍章节按需切分并写入 RAG 向量库（带 calibre:// 引用溯源）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {"type": "integer", "description": "书目 ID"},
+          "format": {"type": "string", "description": "格式 (可选)"},
+          "chapter_ids": {"type": "array", "items": {"type": "string"}, "description": "指定章节 ID 列表 (可选，默认全书)"},
+          "force": {"type": "boolean", "description": "是否强制重建已有章节索引"}
+        },
+        "required": ["book_id"]
+      }
+    },
+    {
+      "name": "library_create_note",
+      "description": "把阅读摘录或想法保存为个人 Markdown 笔记，并附带 calibre:// 引用",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {"type": "integer", "description": "书目 ID"},
+          "title": {"type": "string", "description": "笔记标题 (可选)"},
+          "content": {"type": "string", "description": "笔记正文"},
+          "chapter_id": {"type": "string", "description": "章节 ID (可选)"},
+          "cfi": {"type": "string", "description": "位置锚点 (可选)"}
+        },
+        "required": ["book_id", "content"]
+      }
+    },
+    {
+      "name": "library_send_to_canvas",
+      "description": "把阅读摘录发送为画布中的 Markdown 卡片（可指定已有画布，否则新建）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {"type": "integer", "description": "书目 ID"},
+          "title": {"type": "string", "description": "卡片/画布标题 (可选)"},
+          "content": {"type": "string", "description": "卡片正文"},
+          "chapter_id": {"type": "string", "description": "章节 ID (可选)"},
+          "cfi": {"type": "string", "description": "位置锚点 (可选)"},
+          "canvas_id": {"type": "string", "description": "目标画布 ID (可选)"}
+        },
+        "required": ["book_id", "content"]
+      }
+    },
+    {
+      "name": "library_scrape_candidates",
+      "description": "从 OpenLibrary / Google Books 获取元数据候选（不直接修改书库）",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "book_id": {"type": "integer", "description": "书目 ID (可选)"},
+          "isbn": {"type": "string", "description": "ISBN (可选)"},
+          "title": {"type": "string", "description": "书名 (可选)"},
+          "authors": {"type": "array", "items": {"type": "string"}, "description": "作者列表 (可选)"},
+          "providers": {"type": "array", "items": {"type": "string"}, "description": "数据源 provider 列表 (可选)"}
+        },
+        "required": []
+      }
+    }
+  ]
+}

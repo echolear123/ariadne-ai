@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { PixelIcon } from './PixelIcon.jsx'
 
 export default function Sidebar({ conversations, activeId, onSelect, onDelete, onNew, collapsed, onToggle }) {
   const [confirmId, setConfirmId] = useState(null)
@@ -28,6 +30,11 @@ export default function Sidebar({ conversations, activeId, onSelect, onDelete, o
           >«</button>
         )}
       </div>
+
+      <Link to="/library" className="chat-sidebar-library-link" title="打开 Ariadne Library 电子书库">
+        <PixelIcon name="book" size={14} />
+        <span>电子书库</span>
+      </Link>
 
       <div className="chat-sidebar-search-wrap">
         <label className="sr-only" htmlFor="conv-search">搜索对话</label>

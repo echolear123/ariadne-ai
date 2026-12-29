@@ -10,6 +10,8 @@ const NotesPage = lazy(() => import('./pages/NotesPage.jsx'))
 const CanvasPage = lazy(() => import('./pages/CanvasPage.jsx'))
 const DocumentManager = lazy(() => import('./pages/DocumentManager.jsx'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage.jsx'))
+const LibraryPage = lazy(() => import('./pages/LibraryPage.jsx'))
+const ReaderPage = lazy(() => import('./pages/ReaderPage.jsx'))
 
 // 全局像素风格 CSS
 const GLOBAL_CSS = `
@@ -102,6 +104,8 @@ export default function App() {
         <Route path="/" element={<Navigate to="/chat" replace />} />
         <Route element={<AppShell user={user} onLogout={handleLogout} />}>
           <Route path="/chat/:conversationId?" element={<Chat user={user} />} />
+          <Route path="/library" element={<LibraryPage />} />
+          <Route path="/library/read/:bookId" element={<ReaderPage />} />
           <Route path="/notes/:noteId?" element={<NotesPage />} />
           <Route path="/documents" element={<DocumentManager />} />
           <Route path="/settings" element={<SettingsPage />} />

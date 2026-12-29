@@ -618,6 +618,37 @@ def library_delete_annotation(annotation_id: int):
     return jsonify(result.value)
 
 
+@bp.route("/api/library/scrape", methods=["POST"])
+def library_scrape_candidates():
+    data, err = _json_body()
+    if err:
+        return err
+    book_id = data.get("book_id")
+    if book_id is not None and (isinstance(book_id, bool) or not isinstance(book_id, int) or book_id <= 0):
+        return _error_json("E_INVALID_INPUT", "book_id must be a positive integer", {})
+    authors = data.get("authors")
+    if authors is not None and (not isinstance(authors, list) or not all(isinstance(a, str) for a in authors)):
+        return _error_json("E_INVALID_INPUT", "authors must be an array of strings", {})
+    providers = data.get("providers")
+    if providers is not None and (not isinstance(providers, list) or not all(isinstance(p, str) for p in providers)):
+        return _error_json("E_INVALID_INPUT", "providers must be an array of strings", {})
+    result = get_library_service().scrape(
+        book_id=book_id,
+        isbn=(data.get("isbn") or None) if isinstance(data.get("isbn"), str) else None,
+        title=(data.get("title") or None) if isinstance(data.get("title"), str) else None,
+        authors=authors,
+        providers=providers,
+    )
+    if isinstance(result, Err):
+        return _result_response(result)
+    _audit("library.scrape", {
+        "user_id": getattr(g, "library_user_id", ""),
+        "book_id": book_id,
+        "candidates": len(result.value.get("candidates") or []),
+    })
+    return jsonify(result.value)
+
+
 # ============================================================
 # RAG / 维护接口
 # ============================================================

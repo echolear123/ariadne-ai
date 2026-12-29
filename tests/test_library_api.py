@@ -256,6 +256,9 @@ class ApiHarness:
                     "untracked": [], "warnings": []}
         if command == "verify":
             return {"ok": True, "checked_books": 2, "checked_formats": 2, "issues": []}
+        if command == "scrape":
+            return {"candidates": [{"provider": "openlibrary", "title": "候选书", "isbn": "9780306406157"}],
+                    "provider_errors": []}
         return RunnerResult(2, _err_stdout("E_INVALID_INPUT", f"unexpected command {command}"), "")
 
 
@@ -487,6 +490,12 @@ def test_progress_annotations_isolation_and_audit(api):
 
 def test_ingest_rag_admin_endpoints_and_permissions(api):
     api.monkeypatch.setitem(config.USERS, "bob", "bob123")
+    scrape = api.client.post("/api/library/scrape", headers=AUTH,
+                             json={"book_id": 1, "providers": ["openlibrary"]})
+    assert scrape.status_code == 200
+    assert scrape.get_json()["candidates"][0]["title"] == "候选书"
+    assert api.calls[-1][0] == "scrape"
+    assert any(e["action"] == "library.scrape" for e in api.auditor.entries)
     resp = api.client.post("/api/library/books/1/ingest-rag", headers=AUTH,
                            json={"chapter_ids": ["c1"], "force": False})
     assert resp.status_code == 200, resp.get_data(as_text=True)

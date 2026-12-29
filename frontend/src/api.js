@@ -501,3 +501,214 @@ export async function reloadSkills() {
   if (!res.ok) throw new Error('热重载 Skills 失败')
   return res.json()
 }
+
+// ============================================================
+// Ariadne Library API
+// ============================================================
+
+function libraryHeaders(extra = {}) {
+  const userId = localStorage.getItem('user_id')
+  const headers = { ...extra }
+  if (userId) headers['X-User-Id'] = userId
+  return headers
+}
+
+async function readError(res, fallback) {
+  let data = {}
+  try {
+    data = await res.json()
+  } catch {
+    // ignore
+  }
+  const errObj = data && data.error
+  const message = typeof errObj === 'string'
+    ? errObj
+    : (errObj && (errObj.message || errObj.code)) || fallback || `请求失败: ${res.status}`
+  const err = new Error(message)
+  if (errObj && typeof errObj === 'object') {
+    err.code = errObj.code
+    err.details = errObj.details
+  }
+  err.status = res.status
+  return err
+}
+
+async function libraryJson(path, { method = 'GET', body, query } = {}) {
+  let qs = ''
+  if (query) {
+    const params = new URLSearchParams()
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== null && value !== '') params.set(key, String(value))
+    }
+    const s = params.toString()
+    if (s) qs = `?${s}`
+  }
+  const headers = libraryHeaders(body !== undefined ? { 'Content-Type': 'application/json' } : {})
+  const res = await fetch(`${API_BASE}/library${path}${qs}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
+  if (!res.ok) throw await readError(res, '书库请求失败')
+  return res.json()
+}
+
+export function getLibraryStatus() {
+  return libraryJson('/status')
+}
+
+export function listLibraryBooks({ q = '', limit = 24, offset = 0, sort = 'title', order = 'asc' } = {}) {
+  return libraryJson('/books', { query: { q, limit, offset, sort, order } })
+}
+
+export function getLibraryBook(bookId) {
+  return libraryJson(`/books/${encodeURIComponent(bookId)}`)
+}
+
+export function importLibraryBook(file, metadata = null, onProgress) {
+  return new Promise((resolve, reject) => {
+    const form = new FormData()
+    form.append('file', file)
+    if (metadata) form.append('metadata', JSON.stringify(metadata))
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${API_BASE}/library/books/import`)
+    const userId = localStorage.getItem('user_id')
+    if (userId) xhr.setRequestHeader('X-User-Id', userId)
+    xhr.upload.onprogress = (e) => {
+      if (onProgress && e.lengthComputable) {
+        onProgress(Math.round((e.loaded / e.total) * 100))
+      }
+    }
+    xhr.onload = () => {
+      let data = {}
+      try { data = JSON.parse(xhr.responseText || '{}') } catch { /* ignore */ }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        if (onProgress) onProgress(100)
+        resolve(data)
+      } else {
+        const errObj = data && data.error
+        const message = (errObj && (errObj.message || errObj.code)) || `导入失败: ${xhr.status}`
+        const err = new Error(message)
+        if (errObj && typeof errObj === 'object') err.code = errObj.code
+        reject(err)
+      }
+    }
+    xhr.onerror = () => reject(new Error('导入请求失败（网络错误）'))
+    xhr.send(form)
+  })
+}
+
+export function updateLibraryBook(bookId, patch, reshelve = true) {
+  return libraryJson(`/books/${encodeURIComponent(bookId)}`, {
+    method: 'PATCH',
+    body: { patch, reshelve },
+  })
+}
+
+export function deleteLibraryBook(bookId, purgeFiles = true) {
+  return libraryJson(`/books/${encodeURIComponent(bookId)}`, {
+    method: 'DELETE',
+    query: { purge_files: purgeFiles },
+  })
+}
+
+export function scrapeLibraryCandidates(payload = {}) {
+  return libraryJson('/scrape', { method: 'POST', body: payload })
+}
+
+export function getLibraryManifest(bookId, format = '') {
+  return libraryJson(`/books/${encodeURIComponent(bookId)}/manifest`, {
+    query: format ? { format } : {},
+  })
+}
+
+export function getLibraryChapter(bookId, chapterId, format = '') {
+  return libraryJson(`/books/${encodeURIComponent(bookId)}/chapters/${encodeURIComponent(chapterId)}`, {
+    query: format ? { format } : {},
+  })
+}
+
+export function getLibraryProgress(bookId, format = 'EPUB') {
+  return libraryJson(`/books/${encodeURIComponent(bookId)}/progress`, { query: { format } })
+}
+
+export function saveLibraryProgress(bookId, data) {
+  return libraryJson(`/books/${encodeURIComponent(bookId)}/progress`, { method: 'PUT', body: data })
+}
+
+export function listLibraryAnnotations(bookId, format = '') {
+  return libraryJson(`/books/${encodeURIComponent(bookId)}/annotations`, {
+    query: format ? { format } : {},
+  })
+}
+
+export function createLibraryAnnotation(bookId, data) {
+  return libraryJson(`/books/${encodeURIComponent(bookId)}/annotations`, { method: 'POST', body: data })
+}
+
+export function updateLibraryAnnotation(annotationId, patch) {
+  return libraryJson(`/annotations/${encodeURIComponent(annotationId)}`, { method: 'PATCH', body: patch })
+}
+
+export function deleteLibraryAnnotation(annotationId) {
+  return libraryJson(`/annotations/${encodeURIComponent(annotationId)}`, { method: 'DELETE' })
+}
+
+export function ingestLibraryRag(bookId, data = {}) {
+  return libraryJson(`/books/${encodeURIComponent(bookId)}/ingest-rag`, { method: 'POST', body: data })
+}
+
+export function reindexLibrary(data = {}) {
+  return libraryJson('/reindex', { method: 'POST', body: data })
+}
+
+export function rebuildLibrary(data = {}) {
+  return libraryJson('/rebuild', { method: 'POST', body: data })
+}
+
+export function verifyLibrary(data = {}) {
+  return libraryJson('/verify', { method: 'POST', body: data })
+}
+
+export function mergeLibraryBooks(data = {}) {
+  return libraryJson('/books/merge', { method: 'POST', body: data })
+}
+
+function libraryAssetUrl(bookId, href) {
+  const segments = String(href || '').split('/').filter(Boolean).map(encodeURIComponent)
+  return `${API_BASE}/library/books/${encodeURIComponent(bookId)}/resources/${segments.join('/')}`
+}
+
+export async function fetchLibraryCover(bookId, size = 'full') {
+  const res = await fetch(`${API_BASE}/library/books/${encodeURIComponent(bookId)}/cover?size=${encodeURIComponent(size)}`, {
+    headers: libraryHeaders(),
+  })
+  if (res.status === 404) return null
+  if (!res.ok) throw await readError(res, '封面加载失败')
+  const blob = await res.blob()
+  return URL.createObjectURL(blob)
+}
+
+export async function fetchLibraryResource(bookId, href, format = '') {
+  const url = `${libraryAssetUrl(bookId, href)}${format ? `?format=${encodeURIComponent(format)}` : ''}`
+  const res = await fetch(url, { headers: libraryHeaders() })
+  if (!res.ok) throw await readError(res, '资源加载失败')
+  const blob = await res.blob()
+  return {
+    url: URL.createObjectURL(blob),
+    mediaType: res.headers.get('Content-Type') || blob.type,
+  }
+}
+
+export async function fetchLibraryFileBlob(bookId, format) {
+  const res = await fetch(`${API_BASE}/library/books/${encodeURIComponent(bookId)}/file/${encodeURIComponent(format)}`, {
+    headers: libraryHeaders(),
+  })
+  if (!res.ok) throw await readError(res, '文件下载失败')
+  return res.blob()
+}
+
+export function getLibraryOpdsUrl() {
+  if (typeof window === 'undefined' || !window.location) return '/api/library/opds'
+  return `${window.location.origin}/api/library/opds`
+}

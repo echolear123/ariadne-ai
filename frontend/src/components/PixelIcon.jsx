@@ -51,6 +51,38 @@ const PATHS = {
   lock: (
     <path fillRule="evenodd" d="M5 2h6v2h2v3H3V4h2V2zm1 2v2h4V4H6zM2 7h12v7H2V7zm5 2v2H6v2h4v-2H9V9H7z" />
   ),
+  book: (
+    <>
+      <path fillRule="evenodd" d="M1 2h6v12H1V2zm8 0h6v12H9V2zM2 3v10h4V3H2zm8 0v10h4V3h-4z" />
+      <path d="M3 5h2v1H3zM3 7h2v1H3zM11 5h2v1h-2zM11 7h2v1h-2z" />
+    </>
+  ),
+  search: (
+    <>
+      <path fillRule="evenodd" d="M2 2h7v2h2v5h-2v2H2V2zm2 2v5h3V4H4zm5 6h2v2h2v2h-2v-2H9v-2z" />
+    </>
+  ),
+  upload: (
+    <path d="M7 1h2v5h3l-4 4-4-4h3V1zM2 11h12v3H2v-3zm2 1v1h8v-1H4z" />
+  ),
+  trash: (
+    <>
+      <path d="M5 1h6v2h4v2H1V3h4V1zm1 2h4V2H6v1z" />
+      <path fillRule="evenodd" d="M3 5h10l-1 10H4L3 5zm3 2v6h1V7H6zm2 0v6h1V7H8zm2 0v6h1V7h-1z" />
+    </>
+  ),
+  edit: (
+    <path d="M10 1l4 4-2 2-4-4 2-2zM7 4l4 4-7 7H1v-3l6-8zm0 3l-4 4v1h1l4-4-1-1z" />
+  ),
+  grid: (
+    <path fillRule="evenodd" d="M2 2h5v5H2V2zm7 0h5v5H9V2zM2 9h5v5H2V9zm7 0h5v5H9V9zM3 3v3h3V3H3zm7 0v3h3V3h-3zM3 10v3h3v-3H3zm7 0v3h3v-3h-3z" />
+  ),
+  list: (
+    <path d="M1 3h2v2H1V3zm4 0h10v2H5V3zM1 7h2v2H1V7zm4 0h10v2H5V7zM1 11h2v2H1v-2zm4 0h10v2H5v-2z" />
+  ),
+  marker: (
+    <path fillRule="evenodd" d="M10 1l4 4-6 6-4 1-1-4 7-7zm1 3l-5 5 1 1 5-5-1-1zM2 12l2 2H2v-2z" />
+  ),
 }
 
 export function PixelIcon({ name, size = 16, style, ...rest }) {

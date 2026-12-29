@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { parseCalibreUri, buildReaderPath } from '../pages/library/readerReducer.js'
 import './markdown.css'
 
 // 递归提取 React children 中的纯文本
@@ -100,6 +102,7 @@ export function MarkdownEngine({
   className = '',
   emptyText = '',
 }) {
+  const navigate = useNavigate()
   const text = content == null ? '' : String(content)
   const headings = useMemo(() => (toc ? extractHeadings(text) : []), [text, toc])
   const slugCounts = {}
@@ -129,14 +132,31 @@ export function MarkdownEngine({
         : <code className="md-inline-code" {...props}>{children}</code>
     ),
     table: ({ children }) => <div className="md-table-wrap"><table>{children}</table></div>,
-    a: ({ href, children, node, ...props }) => (
-      <a
-        href={href}
-        target={href && /^https?:\/\//.test(href) ? '_blank' : undefined}
-        rel="noopener noreferrer"
-        {...props}
-      >{children}</a>
-    ),
+    a: ({ href, children, node, ...props }) => {
+      const calibre = parseCalibreUri(href)
+      if (calibre) {
+        return (
+          <a
+            href={buildReaderPath(calibre.bookId, calibre.anchor)}
+            className="md-calibre-link"
+            title="在 Ariadne Library 阅读器中打开"
+            onClick={(e) => {
+              e.preventDefault()
+              navigate(buildReaderPath(calibre.bookId, calibre.anchor))
+            }}
+            {...props}
+          >{children}</a>
+        )
+      }
+      return (
+        <a
+          href={href}
+          target={href && /^https?:\/\//.test(href) ? '_blank' : undefined}
+          rel="noopener noreferrer"
+          {...props}
+        >{children}</a>
+      )
+    },
     img: ({ alt, node, ...props }) => <img alt={alt || ''} loading="lazy" {...props} />,
     input: ({ checked, node, ...props }) => <input {...props} type="checkbox" checked={!!checked} disabled readOnly />,
   }

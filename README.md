@@ -247,6 +247,20 @@ npm run dev
 
 前端开发服务器默认运行在 **http://localhost:3000**，会自动代理 API 请求到后端 7860 端口。
 
+### 内置 Ariadne Library（电子书库 + AI 伴读）
+
+书库核心引擎是独立的 Go 二进制，首次使用前需要先构建，再启动 Python 服务：
+
+```bash
+# 在项目根目录执行（Windows 输出文件名改为 ebook-core.exe）
+cd engines/ebook-core
+CGO_ENABLED=0 go build -trimpath -o ../../bin/ebook-core ./cmd/ebook-core
+cd ../..
+python run.py
+```
+
+启动后在左侧导航进入「书库」（`/library`），支持拖拽导入 EPUB / PDF / TXT / MD / MOBI / AZW3 / CBZ、Calibre 风格 DSL 搜索与筛选、元数据刮削、内置阅读器（分页/滚动、主题与字体、划线批注、AI 伴读）以及 OPDS 1.2 订阅（`http://localhost:7860/api/library/opds`，需携带 `X-User-Id` 请求头）。书库数据位于 `library/`，阅读进度与批注位于 `library-user.db`，构建产物位于 `bin/`，均已加入 `.gitignore`。
+
 ### .env 配置说明
 
 ```bash

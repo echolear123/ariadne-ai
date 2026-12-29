@@ -4,6 +4,7 @@ import { PixelIcon } from './PixelIcon.jsx'
 
 const NAV = [
   { to: '/chat', icon: 'chat', label: '对话' },
+  { to: '/library', icon: 'book', label: '书库' },
   { to: '/notes', icon: 'notes', label: '笔记' },
   { to: '/documents', icon: 'library', label: '知识库' },
   { to: '/settings', icon: 'settings', label: '设置' },

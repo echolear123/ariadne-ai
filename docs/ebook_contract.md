@@ -992,6 +992,7 @@ Hook 由 Python `library_service` 在主操作提交成功后**同步**派发；
 | `POST /api/library/books/<int:book_id>/annotations` | JSON `{format?, cfi*, text_excerpt*, note?, color?, chapter_id?, chapter_title?}` | `Annotation`；成功后派发 `on_highlight_created` |
 | `PATCH /api/library/annotations/<int:annotation_id>` | JSON `{text_excerpt?, note?, color?, cfi?}` | `Annotation` |
 | `DELETE /api/library/annotations/<int:annotation_id>` | — | `{"id": int, "deleted": true}` |
+| `POST /api/library/scrape` | JSON `{book_id?: int, isbn?: str, title?: str, authors?: [str], providers?: [str]}`（至少提供 book_id/isbn/title/authors 之一；`providers` 缺省 `["openlibrary","google_books"]`） | 元数据刮削候选：`{"candidates": [ScrapeCandidate], "provider_errors": [{"provider", "code", "message"}]}`；按书刮削时先读取已存元数据，显式字段覆盖；单源失败隔离，命令仍返回 200；非法参数/无可检索条件返回 400 `E_INVALID_INPUT`；审计 `library.scrape` |
 | `POST /api/library/books/<int:book_id>/ingest-rag` | JSON `{format?, chapter_ids?: [str], force?: bool}` | `{"book_id": int, "format": str, "chunks_added": int, "chunks_deleted": int, "chapters": int}` |
 | `POST /api/library/reindex` | JSON `{book_ids?: [int], force?: bool}` | `fts-reindex` 响应 |
 | `POST /api/library/rebuild` | JSON `{from_opf?: bool}` | `rebuild` 响应（高危，仅管理员；审计记录） |
