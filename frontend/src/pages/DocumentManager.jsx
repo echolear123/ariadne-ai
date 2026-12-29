@@ -8,7 +8,7 @@ import { useFeedback } from '../components/PixelFeedback.jsx'
 const s = {
   container: { padding: '22px 28px 32px', background: '#eaf6f0', height: '100%', overflowY: 'auto', boxSizing: 'border-box' },
   header: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 },
-  title: { fontSize: 22, fontWeight: 600, color: '#0f3d2a', margin: 0 },
+  title: { fontSize: 18, fontWeight: 700, color: '#0f3d2a', margin: 0 },
   backBtn: { padding: '6px 14px', fontSize: 12, background: '#fff', color: '#0f3d2a', border: '3px solid #0f3d2a', borderRadius: 6, cursor: 'pointer', boxShadow: '2px 2px 0px #0f3d2a' },
   tabs: { display: 'flex', gap: 0, marginBottom: 20, borderBottom: '3px solid #bce1ce' },
   tab: { padding: '8px 20px', fontSize: 13, border: '3px solid transparent', background: 'none', cursor: 'pointer', color: '#555', borderBottom: 'none', marginBottom: -3 },
@@ -194,65 +194,97 @@ export default function DocumentManager() {
         )}
       </div>
 
-      <div style={s.tabs}>
-        <button style={tab === 'docs' ? s.tabActive : s.tab} onClick={() => setTab('docs')}>
+      <div style={s.tabs} role="tablist" aria-label="知识库视图">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'docs'}
+          aria-controls="docs-panel"
+          style={tab === 'docs' ? s.tabActive : s.tab}
+          onClick={() => setTab('docs')}
+        >
           文档管理 ({docs.length})
         </button>
-        <button style={tab === 'vectors' ? s.tabActive : s.tab} onClick={() => setTab('vectors')}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'vectors'}
+          aria-controls="vectors-panel"
+          style={tab === 'vectors' ? s.tabActive : s.tab}
+          onClick={() => setTab('vectors')}
+        >
           向量库 ({vectorStats.total_entries})
         </button>
       </div>
 
       {/* === 文档管理 Tab === */}
       {tab === 'docs' && (
-        docs.length === 0 ? (
-          <div style={s.empty}>暂无文档，点击"上传文档"添加</div>
-        ) : (
-          <table style={s.table}>
-            <thead>
-              <tr>
-                <th style={s.th}>文件名</th>
-                <th style={{ ...s.th, width: 80 }}>大小</th>
-                <th style={{ ...s.th, width: 120 }}>修改时间</th>
-                <th style={{ ...s.th, width: 180 }}>备注</th>
-                <th style={{ ...s.th, width: 130 }}>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {docs.map(doc => (
-                <tr key={doc.filename}>
-                  <td style={s.td}>{doc.filename}</td>
-                  <td style={s.td}>{doc.size_display}</td>
-                  <td style={s.td}>{doc.modified}</td>
-                  <td style={s.td}>
-                    {editingNotes === doc.filename ? (
-                      <input style={s.notesInput} defaultValue={doc.notes} autoFocus
-                        onBlur={e => handleSaveNotes(doc.filename, e.target.value)}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') handleSaveNotes(doc.filename, e.target.value)
-                          if (e.key === 'Escape') setEditingNotes(null)
-                        }} />
-                    ) : (
-                      <span style={{ color: doc.notes ? '#0f3d2a' : '#bce1ce', cursor: 'pointer' }}
-                        onClick={() => setEditingNotes(doc.filename)} title={doc.notes || '点击添加备注'}>
-                        {doc.notes || '点击添加备注'}
-                      </span>
-                    )}
-                  </td>
-                  <td style={s.td}>
-                    <a href={getDownloadUrl(doc.filename)} style={{ ...s.actionBtn, background: '#e0e7ff', color: '#3730a3', textDecoration: 'none', display: 'inline-block' }}>下载</a>
-                    <button style={{ ...s.actionBtn, background: '#fee2e2', color: '#dc2626' }} onClick={() => handleDelete(doc.filename)}>删除</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )
+        <div id="docs-panel" role="tabpanel">
+          {docs.length === 0 ? (
+            <div style={s.empty}>暂无文档，点击「上传文档」添加</div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ ...s.table, minWidth: 720 }}>
+                <thead>
+                  <tr>
+                    <th style={s.th}>文件名</th>
+                    <th style={{ ...s.th, width: 80 }}>大小</th>
+                    <th style={{ ...s.th, width: 120 }}>修改时间</th>
+                    <th style={{ ...s.th, width: 180 }}>备注</th>
+                    <th style={{ ...s.th, width: 130 }}>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {docs.map(doc => (
+                    <tr key={doc.filename}>
+                      <td style={s.td}>{doc.filename}</td>
+                      <td style={s.td}>{doc.size_display}</td>
+                      <td style={s.td}>{doc.modified}</td>
+                      <td style={s.td}>
+                        {editingNotes === doc.filename ? (
+                          <input
+                            style={s.notesInput}
+                            defaultValue={doc.notes}
+                            aria-label={`编辑 ${doc.filename} 的备注`}
+                            placeholder="输入备注，回车保存"
+                            autoFocus
+                            onBlur={e => handleSaveNotes(doc.filename, e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter') handleSaveNotes(doc.filename, e.target.value)
+                              if (e.key === 'Escape') setEditingNotes(null)
+                            }}
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setEditingNotes(doc.filename)}
+                            title={doc.notes || '点击添加备注'}
+                            style={{
+                              background: 'transparent', border: 'none', padding: 0, textAlign: 'left',
+                              cursor: 'pointer', fontFamily: 'inherit', fontSize: 'inherit',
+                              color: doc.notes ? '#0f3d2a' : '#7a8a80',
+                            }}
+                          >
+                            {doc.notes || '点击添加备注'}
+                          </button>
+                        )}
+                      </td>
+                      <td style={s.td}>
+                        <a href={getDownloadUrl(doc.filename)} style={{ ...s.actionBtn, background: '#e0e7ff', color: '#3730a3', textDecoration: 'none', display: 'inline-block' }}>下载</a>
+                        <button style={{ ...s.actionBtn, background: '#fee2e2', color: '#dc2626' }} onClick={() => handleDelete(doc.filename)}>删除</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       )}
 
       {/* === 向量库 Tab === */}
       {tab === 'vectors' && (
-        <>
+        <div id="vectors-panel" role="tabpanel">
           <div style={s.statsBar}>
             <span>总条目: <strong>{vectorStats.total_entries}</strong></span>
             <span>来源数: <strong>{vectorStats.total_sources || Object.keys(vectorStats.sources).length}</strong></span>
@@ -360,7 +392,7 @@ export default function DocumentManager() {
               </table>
             </div>
           )}
-        </>
+        </div>
       )}
     </div>
   )

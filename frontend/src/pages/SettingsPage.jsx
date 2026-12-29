@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   getSettings, saveSettings, testProvider, triggerIndex, reloadSkills, reindexNotes
 } from '../api.js'
@@ -28,7 +29,9 @@ const cardStyle = {
 
 export default function SettingsPage() {
   const { showToast, confirm } = useFeedback()
-  const [tab, setTab] = useState('providers')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const urlTab = searchParams.get('tab')
+  const tab = TABS.some(t => t.id === urlTab) ? urlTab : 'providers'
   const [cfg, setCfg] = useState(null)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState({})
@@ -36,6 +39,12 @@ export default function SettingsPage() {
   useEffect(() => {
     load()
   }, [])
+
+  function setTab(id) {
+    const next = new URLSearchParams(searchParams)
+    next.set('tab', id)
+    setSearchParams(next, { replace: true })
+  }
 
   async function load() {
     try {
@@ -170,20 +179,28 @@ export default function SettingsPage() {
         padding: '12px 20px', background: '#fff', borderBottom: '4px solid #0f3d2a',
         display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap',
       }}>
-        <h1 style={{ color: '#0f3d2a', fontSize: 16, margin: 0, marginRight: 4 }}>系统设置</h1>
-        {TABS.map(t => (
-          <button
-            key={t.id}
-            onClick={() => setTab(t.id)}
-            style={{
-              ...BTN,
-              boxShadow: tab === t.id ? 'none' : '2px 2px 0 #0f3d2a',
-              background: tab === t.id ? '#c3ebd5' : '#fff',
-              fontWeight: tab === t.id ? 700 : 400,
-              transform: tab === t.id ? 'translate(2px, 2px)' : 'none',
-            }}
-          >{t.label}</button>
-        ))}
+        <h1 style={{ color: '#0f3d2a', fontSize: 18, margin: 0, marginRight: 4 }}>系统设置</h1>
+        <span style={{ fontSize: 11, color: '#55665d' }}>运行时配置 · 保存后立即生效</span>
+        <div role="tablist" aria-label="设置分类" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {TABS.map(t => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              id={`settings-tab-${t.id}`}
+              aria-selected={tab === t.id}
+              aria-controls={`settings-panel-${t.id}`}
+              onClick={() => setTab(t.id)}
+              style={{
+                ...BTN,
+                boxShadow: tab === t.id ? 'none' : '2px 2px 0 #0f3d2a',
+                background: tab === t.id ? '#c3ebd5' : '#fff',
+                fontWeight: tab === t.id ? 700 : 400,
+                transform: tab === t.id ? 'translate(2px, 2px)' : 'none',
+              }}
+            >{t.label}</button>
+          ))}
+        </div>
         <button
           onClick={() => save()}
           disabled={saving}
@@ -191,7 +208,13 @@ export default function SettingsPage() {
         >{saving ? '保存中...' : '保存并热生效'}</button>
       </div>
 
-      <div className="settings-content" style={{ flex: 1, overflowY: 'auto', padding: 20 }}>
+      <div
+        className="settings-content"
+        role="tabpanel"
+        id={`settings-panel-${tab}`}
+        aria-labelledby={`settings-tab-${tab}`}
+        style={{ flex: 1, overflowY: 'auto', padding: 20 }}
+      >
         <div style={{ maxWidth: 960, margin: '0 auto' }}>
 
           {tab === 'providers' && (

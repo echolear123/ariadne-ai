@@ -3,6 +3,8 @@
 > **循此红线，洞见万卷。**  
 > *"Traced by the red thread, escaping the labyrinth of endless text."*
 
+个人知识库工作台：**RAG 问答 · Markdown 笔记 · 画布卡片 · 统一版本历史 · 多模型隐私路由 · 隔离控制台 · 任务提醒**，保持 Fusion Pixel 像素风与本地优先。  
+
 <p align="center">
   <a href="#-the-legend">名字的浪漫</a> •
   <a href="#-visual-gallery">视觉长廊</a> •
@@ -40,10 +42,12 @@ Ariadne 采用 **Fusion Pixel 10px Monospaced** 像素字体与复古位图美�
   <img src="login-v2.png" alt="Ariadne Login - Mac Dynamic + Pixel Maze" width="80%" style="border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.15);" />
 </p>
 
-### 2. � 主对话界面 (`main.png`)
-*   **像素风排版**：Fusion Pixel 像素字体 + 粗边框分栏布局，左栏为对话历史与知识库，主区域为流式 AI 对话。
-*   **协同工作流**：插件库、Markdown 画布、个人笔记、知识库管理集成在顶部工具栏，无需页面跳转。
+### 2. 💬 主对话界面 (`main.png`)
+*   **像素工作台布局**：常驻左侧导航栏（对话 / 笔记 / 知识库 / 设置），移动端自动变为底部 Dock；窗口尺寸自适应。
+*   **对话交互**：居中阅读流 + 浮动输入卡，`Enter` 发送、`Shift+Enter` 换行，中文输入法防误触，支持首字前「思考中」与「停止生成」；侧栏支持搜索对话、行内删除确认。
+*   **`@` 快捷引用**：输入 `@` 弹出文档/笔记选择器，支持键盘上下选择；已选引用以芯片显示，可随时移除，后端将其作为高优先级上下文注入。
 *   **个人笔记系统**：Markdown 存储、自动保存、历史版本、全文+语义搜索、标签筛选、文件夹归类、图片粘贴、相关笔记推荐、`[[双向链接]]`、问答一键存为笔记。
+*   **多模型 / 隐私分流**：顶栏可切换 Agent 角色与「仅本地」开关，回答气泡显示 `🔒 Local` / `🌐 Cloud` 路由徽章。
 
 <p align="center">
   <img src="main-v2.png" alt="Ariadne Main Chat - Pixel Art UI" width="80%" style="border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.15);" />
@@ -58,6 +62,27 @@ Ariadne 采用 **Fusion Pixel 10px Monospaced** 像素字体与复古位图美�
 <p align="center">
   <img src="knowledge-v2.png" alt="Ariadne Knowledge Canvas - Pixel Cards" width="80%" style="border-radius: 8px; box-shadow: 0 4px 20px rgba(0,0,0,0.15);" />
 </p>
+
+### 4. ⚙ 系统设置与多模型路由
+*   **动态热更新**：设置写入 `data/settings.json`，保存后立即生效，无需重启；API Key 自动脱敏，避免覆盖真实密钥。
+*   **模型供应商**：支持云端与本地（Ollama/OpenAI 兼容）供应商，在线测试连通性。
+*   **多 Agent 角色**：每个角色可绑定供应商、System Prompt 与工具集。
+*   **隐私分级**：命中密钥 / 身份证号 / 内网 IP 等敏感内容、开启「仅本地」或指定隐私 Agent 时自动切换本地模型。
+
+### 5. 💻 隔离控制台 & 📌 任务提醒卡
+*   **隔离控制台**：基于 Docker 沙箱容器的 PTY 终端，SSE 流式回传，xterm 按需加载；支持清屏、提取日志为笔记，Agent 可通过 `terminal_read` / `terminal_exec` 协作（高危命令需确认）。
+*   **任务提醒卡**：像素风优先级任务卡（紧急 / 高优 / 普通 / 低优），支持到期时间与定时提醒，数据保存在本地 `data/tasks.json`。
+
+---
+
+## ✨ Core Capabilities | 核心能力
+
+- **本地优先的 RAG**：文档解析 → 切片 → bge Embedding → ZVec → 语义 + 关键词混合召回 → 上下文组装 → SSE 流式回答；支持角色化技能与插件工具。
+- **个人笔记即 Markdown**：`notes/` 为唯一数据源，可直接用 Obsidian / 编辑器管理；笔记在检索结果中优先级最高。
+- **画布卡片即 Markdown**：像素卡片可拖拽连线，单击打开单卡片面板，可提问、扩写、精简、续写、起标题，或导出 `.md` / 存为笔记。
+- **统一版本历史**：类 Git 内容寻址快照 + 提交链 + diff + 回滚，笔记与画布共用；连续编辑自动合并且不丢历史。
+- **Markdown 排版引擎**：对话 / 笔记 / 卡片共用渲染器，支持目录、代码块复制、表格横向滚动、任务列表与安全外链。
+- **像素工作台与无障碍**：自定义 16×16 像素图标、统一焦点环、`aria` 语义、`prefers-reduced-motion`、移动端适配；首屏路由懒加载，xterm 仅在打开控制台时下载。
 
 ---
 
@@ -98,6 +123,18 @@ Ariadne 拒绝堆砌无意义的工程复杂性。它的每一个组件都如同
 *   **功能描述**：Reviewer 是一个静态的后台质检员。在任何答案返回给你之前，它都会拿出一张严格的核对清单（Checklist）：*这句话在原文里有根据吗？数据来源是否对得上？是不是模型自己编造的？*
 *   **生动细节**：如果大模型在生成答案时，凭空捏造了一个并不存在的概念，Reviewer 会在后台直接"驳回重写"，直到答案中的每一个字、每一次引用都铁证如山。
 
+### 🧭 多模型路由 (ModelRouter) —— 知进退的守门人
+*   根据所选 Agent、内容敏感度与任务类型（对话 / 标题 / 摘要）选择云端或本地模型。
+*   支持「仅本地」强制隔离与敏感正则自动降级，回答附带实际路由来源徽章。
+
+### 🕘 统一版本引擎 (VersionStore) —— 时间线上的回溯者
+*   内容寻址对象 + 提交链 + HEAD 指针，笔记与画布共享同一套类 Git 历史。
+*   支持 amend 合并、diff 查看、回滚（回滚本身生成新提交，不破坏现有历史）。
+
+### 🧱 隔离控制台 (Sandbox Terminal) —— 有边界的实验场
+*   Docker 容器限制内存与 CPU，挂载 `workspace/`，通过 PTY + SSE 与前端终端双向同步。
+*   Agent 可读取终端输出并发送命令，高危命令必须经过用户确认。
+
 ---
 
 ## 🏗️ Technical Architecture | 工程脉络
@@ -110,37 +147,50 @@ ariadne/
 ├── api/                    # Web API 蓝图 (按领域拆分)
 │   ├── deps.py             # Agent 懒加载单例
 │   ├── auth.py             # 登录
-│   ├── chat.py             # 会话 + SSE 聊天
+│   ├── chat.py             # 会话 + SSE 聊天 + @引用透传
 │   ├── canvas.py           # 画布 CRUD + 单卡片 AI
 │   ├── notes.py            # 个人笔记
 │   ├── documents.py        # 文档上传/下载/删除 + 图片上传
+│   ├── settings.py         # 动态配置与供应商连通性测试
+│   ├── tasks.py            # 优先级任务提醒 CRUD
+│   ├── terminal.py         # 隔离控制台 SSE 与输入转发
+│   ├── versions.py         # 统一版本历史 API
 │   └── system.py           # 插件、审计、向量库管理
 ├── services/               # 跨模块共享服务
 │   ├── canvas_store.py     # 画布唯一读写入口 (原子写 + 锁)
-│   └── version_store.py    # 统一版本引擎：内容寻址快照 / 提交链 / diff
+│   ├── config_manager.py   # 运行时配置热更新 (data/settings.json)
+│   ├── version_store.py    # 统一版本引擎：内容寻址快照 / 提交链 / diff
+│   └── sandbox_terminal.py # Docker 沙箱会话 + 输出环形缓冲
 ├── core/               
 │   ├── agent.py            # 主代理：红线的提灯人，负责协调全局
-│   ├── router.py           # 意图路由器：识别任务分流，拒绝大炮打蚊子
-│   ├── reviewer.py         # 审校机制：后台纠偏，斩断一切无端幻觉
-│   ├── context_builder.py  # 上下文组装：将记忆碎片缝合成最舒适的阅读格式
+│   ├── router.py           # 意图路由器：技能匹配 / 引用注入 / 工具循环
+│   ├── model_router.py     # 多模型路由 + 敏感内容隐私分流
+│   ├── reviewer.py         # 审校机制：后台纠偏与 FAQ 沉淀
+│   ├── context_builder.py  # 上下文组装：引用 / 记忆 / 技能 / 历史
 │   └── session.py          # 会话与计划：多轮对话、摘要压缩、任务步骤
 ├── memory/             
-│   ├── fast_memory.py      # 短期记忆：聚焦于眼前的草稿纸
-│   ├── long_memory.py      # 长期记忆：负责将远处的星群（向量）归位
+│   ├── fast_memory.py      # 短期记忆：schema / index / 纠错 / 实体
+│   ├── long_memory.py      # 长期记忆：向量 + 关键词混合召回与优先级排序
 │   ├── notes_memory.py     # 个人笔记：Markdown 为唯一数据源，增量写入索引
-│   └── vector_store.py     # 向量基座：知识持久化的物理温床
+│   └── vector_store.py     # 向量基座：ZVec + Embedding
 ├── notes/                  # 个人笔记目录 (Markdown + frontmatter，可直接用编辑器管理)
+├── data/                   # 运行时数据 (settings.json / tasks.json，本地忽略)
 ├── plugins/            
 │   ├── calculator/         # 精准计算：涉及数字，绝不用感性的大模型猜测
-│   ├── canvas_md/          # 画布白板：卡片 Markdown 渲染 + 单卡片 AI + 节点工具
-│   └── doc_stats/          # 文档度量：一秒看透上传文档的字数与结构
+│   ├── canvas_md/          # 画布白板：卡片 Markdown + 单卡片 AI + 节点工具
+│   ├── doc_stats/          # 文档度量：一秒看透上传文档的字数与结构
+│   └── sandbox_terminal/   # 终端协作工具：terminal_read / terminal_exec
 ├── tools/              
 │   └── pdf_page_reader.py  # 解析利刃：干净利落地剖开 PDF，提取最纯粹的文本
-├── tests/                  # unittest/pytest 回归测试 (笔记/画布/FAQ)
+├── tests/                  # pytest 回归测试 (笔记/画布/FAQ/引用/任务/路由)
 └── frontend/           
     └── src/                # 像素风 (Fusion Pixel) 前端面板 (React + Vite)
-        ├── pages/canvas/   # 画布样式 / 绘图工具 / 单卡片面板
-        └── markdown/       # Markdown 排版渲染引擎 (chat/note/card 三套变体)
+        ├── components/     # AppShell / PixelIcon / PixelFeedback / MentionPicker
+        │                   # VersionPanel / TerminalDrawer / TaskCardPanel ...
+        ├── pages/          # Chat / NotesPage / CanvasPage / DocumentManager / SettingsPage
+        │   └── canvas/     # 画布样式 / 绘图工具 / 单卡片面板
+        ├── markdown/       # Markdown 排版渲染引擎 (chat/note/card 三套变体)
+        └── styles/app.css  # 像素工作台布局 / 响应式 / 无障碍样式
 ```
 
 ## 🎨 Design System | 像素设计系统
@@ -155,6 +205,9 @@ ariadne/
 | 按钮蓝 | `#476aed` |
 | 按钮绿 | `#178351` |
 | 强调红 | `#eb7a7a` |
+| 图标 | 16×16 `crispEdges` 像素 SVG，统一 currentColor |
+| 布局 | 左侧常驻导航栏 + 居中阅读流 + 浮动输入卡；≤900px 底部 Dock |
+| 动效 | 120–200ms transform/opacity 反馈，尊重 `prefers-reduced-motion` |
 | 登录背景 | macOS WebGL 动态壁纸 + 红色拖尾光标 |
 
 ---
@@ -206,9 +259,14 @@ LLM_MODEL=Qwen/Qwen3-8B
 EMBEDDING_MODEL=BAAI/bge-large-zh-v1.5
 WEB_HOST=0.0.0.0
 WEB_PORT=7860
+
+# 本地隐私模型 (可选，启动 Ollama 后使用)
+OLLAMA_BASE_URL=http://localhost:11434/v1
+OLLAMA_MODEL=qwen2.5:7b
 ```
 
-> **注意**：配置值不要加引号或反引号，直接写即可。例如 `SF_API_KEY=sk-xxx` 而不是 `SF_API_KEY="sk-xxx"`。
+> **注意**：配置值不要加引号或反引号，直接写即可。例如 `SF_API_KEY=sk-xxx` 而不是 `SF_API_KEY="sk-xxx"`。  
+> 模型供应商、多 Agent 角色与隐私路由可在页面的「设置」中热修改，保存到 `data/settings.json` 后立即生效，无需重启。使用隔离控制台需额外安装 Docker 与 `docker` Python SDK（见 `requirements.txt`）。
 
 ### 方式三：Docker 部署
 

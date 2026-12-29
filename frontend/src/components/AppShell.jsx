@@ -1,11 +1,12 @@
 import { NavLink, Outlet } from 'react-router-dom'
 import { Suspense } from 'react'
+import { PixelIcon } from './PixelIcon.jsx'
 
 const NAV = [
-  { to: '/chat', icon: '💬', label: '对话' },
-  { to: '/notes', icon: '📝', label: '笔记' },
-  { to: '/documents', icon: '📚', label: '知识库' },
-  { to: '/settings', icon: '⚙', label: '设置' },
+  { to: '/chat', icon: 'chat', label: '对话' },
+  { to: '/notes', icon: 'notes', label: '笔记' },
+  { to: '/documents', icon: 'library', label: '知识库' },
+  { to: '/settings', icon: 'settings', label: '设置' },
 ]
 
 function PageLoading() {
@@ -37,7 +38,7 @@ export default function AppShell({ user, onLogout }) {
               className={({ isActive }) => `app-rail-item${isActive ? ' active' : ''}`}
               aria-label={item.label}
             >
-              <span className="app-rail-icon" aria-hidden="true">{item.icon}</span>
+              <span className="app-rail-icon" aria-hidden="true"><PixelIcon name={item.icon} size={18} /></span>
               <span className="app-rail-label">{item.label}</span>
             </NavLink>
           ))}

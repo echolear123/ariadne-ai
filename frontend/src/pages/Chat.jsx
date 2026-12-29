@@ -4,6 +4,7 @@ import Sidebar from '../components/Sidebar.jsx'
 import PluginLibrary from '../components/PluginLibrary.jsx'
 import CanvasList from '../components/CanvasList.jsx'
 import MentionPicker from '../components/MentionPicker.jsx'
+import { PixelIcon, PixelMazeMark } from '../components/PixelIcon.jsx'
 import TerminalDrawer from '../components/TerminalDrawer.jsx'
 import TaskCardPanel from '../components/TaskCardPanel.jsx'
 import MarkdownEngine from '../markdown/MarkdownEngine.jsx'
@@ -20,19 +21,19 @@ const BUBBLE_BASE = {
 
 const SUGGESTIONS = [
   {
-    icon: '🔎',
+    icon: 'notes',
     title: '总结我的笔记',
     text: '帮我总结一下我的笔记，列出核心主题、最近更新和值得继续深挖的问题。',
     tag: '个人笔记',
   },
   {
-    icon: '📚',
+    icon: 'library',
     title: '解读知识库文档',
     text: '请基于知识库里的文档，提炼关键结论并标明出处。',
     tag: '知识库',
   },
   {
-    icon: '🧩',
+    icon: 'compare',
     title: '关联对比',
     text: '把我最近的笔记和知识库文档做关联对比，找出共同点与差异。',
     tag: '跨来源检索',
@@ -447,25 +448,27 @@ export default function Chat({ user }) {
           </div>
 
           <div className="chat-tools">
-            <button type="button" className="chat-tool-btn plugin" onClick={() => setShowPlugins(true)}>插件库</button>
+            <button type="button" className="chat-tool-btn plugin" onClick={() => setShowPlugins(true)}>
+              <PixelIcon name="plugin" size={13} /> 插件库
+            </button>
             <button
               type="button"
               className={`chat-tool-btn canvas${showCanvases ? ' active' : ''}`}
               onClick={() => setShowCanvases(v => !v)}
               aria-expanded={showCanvases}
-            >画布</button>
+            ><PixelIcon name="canvas" size={13} /> 画布</button>
             <button
               type="button"
               className={`chat-tool-btn terminal${terminalOpen ? ' active' : ''}`}
               onClick={() => setTerminalOpen(v => !v)}
               aria-pressed={terminalOpen}
-            >💻 控制台</button>
+            ><PixelIcon name="terminal" size={13} /> 控制台</button>
             <button
               type="button"
               className={`chat-tool-btn task${showTasks ? ' active' : ''}`}
               onClick={() => setShowTasks(v => !v)}
               aria-pressed={showTasks}
-            >📌 任务卡</button>
+            ><PixelIcon name="tasks" size={13} /> 任务卡</button>
             <label className="sr-only" htmlFor="agent-select">Agent 角色</label>
             <select
               id="agent-select"
@@ -531,6 +534,9 @@ export default function Chat({ user }) {
           <div className="chat-stream-inner">
             {isEmpty && (
               <div className="chat-welcome">
+                <div className="chat-welcome-mark">
+                  <PixelMazeMark size={52} />
+                </div>
                 <div className="chat-welcome-title">Ariadne AI</div>
                 <div className="chat-welcome-sub">循此红线，洞见万卷 · {user?.username || '访客'}</div>
                 <div className="chat-suggestions">
@@ -542,7 +548,7 @@ export default function Chat({ user }) {
                       onClick={() => applySuggestion(s.text)}
                     >
                       <span className="chat-suggestion-title">
-                        <span aria-hidden="true">{s.icon}</span>{s.title}
+                        <span className="chat-suggestion-icon" aria-hidden="true"><PixelIcon name={s.icon} size={14} /></span>{s.title}
                       </span>
                       <span className="chat-suggestion-text">{s.text}</span>
                       <span className="chat-suggestion-tag">{s.tag}</span>
@@ -617,7 +623,7 @@ export default function Chat({ user }) {
                   checked={forceLocal}
                   onChange={e => toggleForceLocal(e.target.checked)}
                 />
-                🔒 仅本地
+                <PixelIcon name="lock" size={12} /> 仅本地
               </label>
               {selectedRefs.map(r => (
                 <span key={`${r.type}-${r.id}`} className={`ref-chip ${r.type}`}>

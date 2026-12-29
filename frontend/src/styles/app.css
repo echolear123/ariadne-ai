@@ -42,6 +42,17 @@ button, a, input, textarea, select, [role="button"] {
 }
 .skip-link:focus { left: 12px; }
 
+/* 统一可见键盘焦点（覆盖内联 outline:none） */
+a:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:not(.composer-textarea):focus-visible,
+button:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--blue) !important;
+  outline-offset: 2px;
+}
+
 /* ---------------- App Shell：左侧导航栏 ---------------- */
 
 .app-shell {
@@ -93,6 +104,7 @@ button, a, input, textarea, select, [role="button"] {
 }
 .app-rail-item:hover { background: var(--paper-alt); color: var(--ink); border-color: var(--line); }
 .app-rail-item:active { transform: translate(2px, 2px); }
+.app-rail-item:focus-visible { outline: 2px solid var(--blue) !important; outline-offset: 1px; }
 .app-rail-item.active {
   background: #c3ebd5; color: var(--ink);
   border: 2px solid var(--ink); box-shadow: 2px 2px 0 var(--ink);
@@ -179,6 +191,8 @@ button, a, input, textarea, select, [role="button"] {
   display: flex; align-items: stretch; gap: 2px;
   margin-bottom: 4px; border: 2px solid transparent; border-radius: 6px;
   background: transparent;
+  content-visibility: auto;
+  contain-intrinsic-size: 54px;
   transition: background-color .12s ease, border-color .12s ease;
 }
 .conv-item:hover { background: #fff; border-color: var(--line); }
@@ -224,6 +238,7 @@ button, a, input, textarea, select, [role="button"] {
 .chat-subtitle { font-size: 10.5px; color: #67776e; }
 .chat-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .chat-tool-btn {
+  display: inline-flex; align-items: center; gap: 5px;
   padding: 5px 10px; font-size: 12px; background: #fff; color: var(--ink);
   border: 2.5px solid var(--ink); border-radius: 6px; cursor: pointer;
   box-shadow: 2px 2px 0 var(--ink); white-space: nowrap;
@@ -258,6 +273,11 @@ button, a, input, textarea, select, [role="button"] {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   padding: 18px 0 10px; text-align: center;
 }
+.chat-welcome-mark {
+  margin-bottom: 10px;
+  filter: drop-shadow(3px 3px 0 rgba(15, 61, 42, .16));
+  animation: fadeIn .22s ease;
+}
 .chat-welcome-title {
   font-size: 36px; font-weight: 700; color: #eb7a7a;
   text-shadow: 3px 3px 0 #bce1ce; text-wrap: balance;
@@ -276,6 +296,7 @@ button, a, input, textarea, select, [role="button"] {
 .chat-suggestion:hover { background: var(--paper-alt); transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--ink); }
 .chat-suggestion:active { transform: translate(2px, 2px); box-shadow: 0 0 0 transparent; }
 .chat-suggestion-title { font-size: 13px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+.chat-suggestion-icon { display: inline-flex; color: var(--ink); }
 .chat-suggestion-text { font-size: 11.5px; line-height: 1.55; color: #55665d; }
 .chat-suggestion-tag {
   align-self: flex-start; font-size: 10px; padding: 1px 6px;

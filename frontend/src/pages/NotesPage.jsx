@@ -9,7 +9,7 @@ import { useFeedback } from '../components/PixelFeedback.jsx'
 const s = {
   page: { height: '100%', display: 'flex', flexDirection: 'column', background: '#eaf6f0' },
   header: { padding: '12px 20px', background: '#fff', borderBottom: '4px solid #0f3d2a', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
-  title: { fontSize: 16, fontWeight: 600, color: '#0f3d2a', marginRight: 6 },
+  title: { fontSize: 18, fontWeight: 700, color: '#0f3d2a', marginRight: 6 },
   body: { flex: 1, display: 'flex', minHeight: 0 },
   sidebar: { width: 300, minWidth: 240, borderRight: '4px solid #0f3d2a', background: '#f4f9f4', display: 'flex', flexDirection: 'column' },
   sidebarTop: { padding: 12, borderBottom: '3px solid #bce1ce', display: 'flex', flexDirection: 'column', gap: 8 },
@@ -369,18 +369,23 @@ export default function NotesPage() {
               </div>
             )}
             {notes.map(n => (
-              <div
+              <button
                 key={n.id}
-                style={{ ...s.noteItem, ...(active?.id === n.id ? s.noteItemActive : {}) }}
+                type="button"
+                aria-current={active?.id === n.id ? 'page' : undefined}
+                style={{
+                  ...s.noteItem, ...(active?.id === n.id ? s.noteItemActive : {}),
+                  display: 'block', width: '100%', textAlign: 'left', fontFamily: 'inherit',
+                }}
                 onClick={() => selectNote(n.id)}
               >
-                <div style={s.noteTitle}>{n.title}</div>
-                <div style={s.noteMeta}>
+                <span style={{ display: 'block', ...s.noteTitle }}>{n.title}</span>
+                <span style={{ display: 'block', ...s.noteMeta }}>
                   {n.folder ? `📁 ${n.folder} · ` : ''}
                   {n.tags?.length ? `#${n.tags.join(' #')}` : '无标签'} · {n.updated || ''}
-                </div>
-                {n.preview && <div style={s.preview}>{n.preview}</div>}
-              </div>
+                </span>
+                {n.preview && <span style={{ display: 'block', ...s.preview }}>{n.preview}</span>}
+              </button>
             ))}
           </div>
         </aside>
@@ -390,6 +395,7 @@ export default function NotesPage() {
             <input
               style={s.titleInput}
               placeholder="笔记标题"
+              aria-label="笔记标题"
               value={draft.title}
               onChange={e => setDraft(d => ({ ...d, title: e.target.value }))}
             />
@@ -418,12 +424,14 @@ export default function NotesPage() {
             <input
               style={s.folderInput}
               placeholder="分类文件夹，例如：机器学习"
+              aria-label="分类文件夹"
               value={draft.folder}
               onChange={e => setDraft(d => ({ ...d, folder: e.target.value }))}
             />
             <input
               style={s.tagsInput}
               placeholder="标签，用逗号分隔，例如：机器学习, 学习笔记"
+              aria-label="笔记标签，用逗号分隔"
               value={draft.tags}
               onChange={e => setDraft(d => ({ ...d, tags: e.target.value }))}
             />
