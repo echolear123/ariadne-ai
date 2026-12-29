@@ -187,11 +187,16 @@ def add_chunks(state: dict, chunks: List[Dict]) -> None:
         for i, c in enumerate(batch):
             doc_id = c["id"]
             docs.append(zvec.Doc(id=doc_id, vectors={"embedding": vectors[i]}))
-            state["_text_store"][doc_id] = {
+            meta = {
                 "text": c["text"],
                 "source": c.get("source", ""),
-                "chunk_index": c.get("chunk_index", 0)
+                "chunk_index": c.get("chunk_index", 0),
             }
+            # 保留书库切片等扩展溯源字段（不影响既有字段与接口）
+            for key in ("book_id", "format", "chapter_id", "chapter_title", "cfi", "citation"):
+                if key in c and c[key] is not None:
+                    meta[key] = c[key]
+            state["_text_store"][doc_id] = meta
         collection.insert(docs)
         collection.flush()
         batch_no = start // WRITE_BATCH + 1
@@ -301,13 +306,21 @@ def search_vectors(state: dict, query: str, top_k: int = 5) -> List[Dict]:
         q_ms = round((_time_mod.time() - t1) * 1000)
         print(f"      [VectorStore] ZVec query → {len(results)} results in {q_ms}ms")
 
-        return [
-            {"content": state["_text_store"].get(r.id, {}).get("text", ""),
-             "source": state["_text_store"].get(r.id, {}).get("source", ""),
-             "score": r.score, "id": r.id,
-             "chunk_index": state["_text_store"].get(r.id, {}).get("chunk_index", 0)}
-            for r in results
-        ]
+        output = []
+        for r in results:
+            meta = state["_text_store"].get(r.id, {})
+            item = {
+                "content": meta.get("text", ""),
+                "source": meta.get("source", ""),
+                "score": r.score,
+                "id": r.id,
+                "chunk_index": meta.get("chunk_index", 0),
+            }
+            for key in ("book_id", "format", "chapter_id", "chapter_title", "cfi", "citation"):
+                if key in meta:
+                    item[key] = meta[key]
+            output.append(item)
+        return output
     except Exception as e:
         if state.get("_on_debug"):
             state["_on_debug"]("vector_store", "search_error", {"error": str(e)})
@@ -339,13 +352,17 @@ def keyword_search(state: dict, query: str, top_k: int = 5) -> List[Dict]:
         text = meta.get("text", "").lower()
         score = sum(text.count(kw) for kw in keywords)
         if score > 0:
-            matches.append({
+            item = {
                 "content": meta["text"],
                 "source": meta.get("source", ""),
                 "score": float(score),
                 "id": doc_id,
-                "chunk_index": meta.get("chunk_index", 0)
-            })
+                "chunk_index": meta.get("chunk_index", 0),
+            }
+            for key in ("book_id", "format", "chapter_id", "chapter_title", "cfi", "citation"):
+                if key in meta:
+                    item[key] = meta[key]
+            matches.append(item)
 
     matches.sort(key=lambda x: x["score"], reverse=True)
     ms = round((_time_mod.time() - t0) * 1000)

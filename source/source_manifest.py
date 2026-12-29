@@ -6,6 +6,7 @@
 返回 SimpleNamespace 含: refresh, get_traceability, get_full_manifest, _state
 """
 
+import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -89,7 +90,28 @@ def _diff(old_index: dict, new_files: dict) -> tuple:
     return newly_added, updated
 
 
-def _build_manifest(files: dict) -> str:
+def _build_library_section(library_sources: List[dict]) -> List[str]:
+    """纯函数：将书库 RAG 溯源条目渲染为 Markdown 段落（无条目时返回空列表）。"""
+    if not library_sources:
+        return []
+    lines = ["# Ariadne Library 溯源", ""]
+    for entry in sorted(library_sources, key=lambda e: str(e.get("source", ""))):
+        source = str(entry.get("source", "")).strip()
+        if not source:
+            continue
+        lines.append(f"## `{source}`")
+        lines.append(f"- 书籍 ID: {entry.get('book_id', '')}")
+        lines.append(f"- 格式: {entry.get('format', '')}")
+        chapter_title = str(entry.get("chapter_title", "")).strip()
+        chapter_id = str(entry.get("chapter_id", "")).strip()
+        lines.append(f"- 章节: {chapter_title} ({chapter_id})")
+        lines.append(f"- 引用前缀: `{entry.get('citation_prefix', '')}`")
+        lines.append(f"- 更新时间: {entry.get('updated_at', '')}")
+        lines.append("")
+    return lines
+
+
+def _build_manifest(files: dict, library_sources: Optional[List[dict]] = None) -> str:
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
     lines = [
         "# 源文件清单",
@@ -105,7 +127,27 @@ def _build_manifest(files: dict) -> str:
             mtime = _format_mtime(e["mtime"])
             lines.append(f"- v{i}. 修改时间: {mtime}, 大小: {e['size']} 字节, 格式: {e['suffix']}")
         lines.append("")
+    lines.extend(_build_library_section(library_sources or []))
     return "\n".join(lines)
+
+
+def _load_library_sources(path: Optional[Path]) -> Dict[str, dict]:
+    if not path or not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {str(k): v for k, v in data.items() if isinstance(v, dict)}
+
+
+def _save_library_sources(path: Path, entries: Dict[str, dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(json.dumps(entries, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
 
 
 # ============================================================
@@ -128,7 +170,9 @@ def refresh_manifest(state: dict) -> str:
 
     old_index = _parse_manifest(manifest_path)
     new_entries, updated_entries = _diff(old_index, files)
-    manifest_text = _build_manifest(files)
+    library_sources_path = state.get("library_sources_path")
+    library_entries = list(_load_library_sources(library_sources_path).values()) if library_sources_path else []
+    manifest_text = _build_manifest(files, library_entries)
     manifest_path.write_text(manifest_text, encoding="utf-8")
 
     report = ""
@@ -175,12 +219,37 @@ def get_full_manifest(state: dict) -> str:
     return "(源文件清单尚未生成)"
 
 
+def record_library_sources(state: dict, entries: List[dict]) -> str:
+    """批量登记书库章节溯源条目并刷新清单（保持 source/kb 扫描逻辑不变）。"""
+    library_sources_path = state.get("library_sources_path")
+    if not library_sources_path:
+        return ""
+    merged = _load_library_sources(library_sources_path)
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        source = str(entry.get("source", "")).strip()
+        if not source:
+            continue
+        merged[source] = dict(entry)
+    _save_library_sources(library_sources_path, merged)
+    return refresh_manifest(state)
+
+
+def list_library_sources(state: dict) -> List[dict]:
+    library_sources_path = state.get("library_sources_path")
+    if not library_sources_path:
+        return []
+    return list(_load_library_sources(library_sources_path).values())
+
+
 # ============================================================
 # 工厂
 # ============================================================
 
 def create_source_manifest(source_dir: Path, manifest_path: Path, *,
                            knowledge_base_dir: Path = None,
+                           library_sources_path: Path = None,
                            on_debug: DebugCallback = None,
                            log: LogCallback = None) -> SimpleNamespace:
     """创建源文件清单管理模块
@@ -189,6 +258,7 @@ def create_source_manifest(source_dir: Path, manifest_path: Path, *,
         source_dir: 源文件目录
         manifest_path: 清单输出路径
         knowledge_base_dir: 结构化知识库目录 (递归扫描)
+        library_sources_path: 可选，书库 RAG 溯源条目 JSON 持久化路径
         on_debug: 调试回调
         log: 日志回调
 
@@ -197,21 +267,27 @@ def create_source_manifest(source_dir: Path, manifest_path: Path, *,
           - refresh() -> str: 刷新清单，返回摘要
           - get_traceability(filename) -> str: 文件可追溯信息
           - get_full_manifest() -> str: 完整清单文本
+          - record_library_sources(entries) -> str: 登记书库溯源条目并刷新
+          - list_library_sources() -> List[dict]
           - _state: 内部状态 (调试用)
     """
     state = {
         "source_dir": Path(source_dir),
         "knowledge_base_dir": Path(knowledge_base_dir) if knowledge_base_dir else None,
         "manifest_path": Path(manifest_path),
+        "library_sources_path": Path(library_sources_path) if library_sources_path else None,
         "_on_debug": on_debug,
         "_log": log,
     }
     state["source_dir"].mkdir(parents=True, exist_ok=True)
+    state["manifest_path"].parent.mkdir(parents=True, exist_ok=True)
 
     return SimpleNamespace(
         refresh=lambda: refresh_manifest(state),
         get_traceability=lambda filename: get_traceability(state, filename),
         get_full_manifest=lambda: get_full_manifest(state),
+        record_library_sources=lambda entries: record_library_sources(state, entries),
+        list_library_sources=lambda: list_library_sources(state),
         # 扩展/调试接口
         _state=state,
     )
