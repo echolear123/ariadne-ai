@@ -28,7 +28,8 @@ from api.terminal import bp as terminal_bp
 from api.settings import bp as settings_bp
 
 app = Flask(__name__)
-app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # 16MB max upload
+# 书库上传默认上限 256MB（可用 LIBRARY_MAX_UPLOAD_MB 覆盖）
+app.config['MAX_CONTENT_LENGTH'] = max(16, config.LIBRARY_MAX_UPLOAD_MB) * 1024 * 1024
 
 for _bp in (auth_bp, chat_bp, canvas_bp, notes_bp, documents_bp, system_bp,
             versions_bp, tasks_bp, terminal_bp, settings_bp):

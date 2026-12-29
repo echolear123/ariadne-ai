@@ -55,6 +55,18 @@ UPLOADS_DIR       = BASE_DIR / "uploads"
 # === 统一版本引擎 (类 Git 内容寻址快照) ===
 VERSIONS_DIR      = BASE_DIR / "versions"
 
+# === Ariadne Library (电子书库) ===
+LIBRARY_DIR         = Path(os.environ.get("ARIADNE_LIBRARY_ROOT", str(BASE_DIR / "library")))
+LIBRARY_METADATA_DB = LIBRARY_DIR / "metadata.db"
+LIBRARY_FTS_DB      = LIBRARY_DIR / "full-text-search.db"
+LIBRARY_BOOKS_DIR   = LIBRARY_DIR / "books"
+LIBRARY_USER_DB     = BASE_DIR / "library-user.db"
+LIBRARY_MAX_UPLOAD_MB = int(os.environ.get("LIBRARY_MAX_UPLOAD_MB", "256"))
+EBOOK_CORE_BIN      = Path(os.environ.get(
+    "ARIADNE_EBOOK_CORE",
+    str(BASE_DIR / "bin" / ("ebook-core.exe" if os.name == "nt" else "ebook-core")),
+))
+
 # === 隔离控制台 (Docker Sandbox) ===
 SANDBOX_CONTAINER   = os.environ.get("SANDBOX_CONTAINER", "ariadne-sandbox")
 SANDBOX_IMAGE       = os.environ.get("SANDBOX_IMAGE", "ubuntu:22.04")

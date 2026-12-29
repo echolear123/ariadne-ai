@@ -84,3 +84,12 @@ tech_bureau_sessions.db
 
 # Uploaded images
 static/uploads/
+
+# Reference source (read-only; never copied into business code)
+.ref/
+
+# Ariadne Library
+library/
+library-user.db*
+bin/
+engines/ebook-core/bin/
