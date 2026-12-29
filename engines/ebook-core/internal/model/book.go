@@ -136,6 +136,9 @@ func NormalizeCollections(b Book) Book {
 	if b.Chapters == nil {
 		b.Chapters = []Chapter{}
 	}
+	if b.ResourceData == nil {
+		b.ResourceData = map[string]ResourcePayload{}
+	}
 	return b
 }
 

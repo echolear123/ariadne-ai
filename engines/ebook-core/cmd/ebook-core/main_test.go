@@ -120,14 +120,14 @@ func TestRun(t *testing.T) {
 		},
 		{
 			name:      "known command not implemented",
-			args:      []string{"search"},
+			args:      []string{"export"},
 			stdin:     `{}`,
 			wantExit:  9,
 			wantOK:    false,
 			wantError: "E_NOT_IMPLEMENTED",
 			checkDetails: func(t *testing.T, env decodedEnvelope) {
-				if env.Error.Details["command"] != "search" {
-					t.Fatalf("details.command = %v, want search", env.Error.Details["command"])
+				if env.Error.Details["command"] != "export" {
+					t.Fatalf("details.command = %v, want export", env.Error.Details["command"])
 				}
 			},
 		},

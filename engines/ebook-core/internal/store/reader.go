@@ -14,6 +14,14 @@ import (
 	"ariadne/ebook-core/internal/plugin"
 )
 
+// DecodeFormat 解码书库内指定书的格式文件（供 convert 等命令使用）。
+func (s *Store) DecodeFormat(ctx context.Context, bookID int64, format string) (model.BookDetail, model.FormatFile, model.Book, error) {
+	if bookID <= 0 {
+		return model.BookDetail{}, model.FormatFile{}, model.Book{}, apperr.Invalid("book_id must be positive", map[string]any{"book_id": bookID})
+	}
+	return s.decodeBookFormat(ctx, bookID, format)
+}
+
 // Manifest 返回阅读器所需的清单（只读，多格式解包在 Go 内完成）。
 func (s *Store) Manifest(ctx context.Context, bookID int64, format string) (model.ManifestResponse, error) {
 	if err := contextErr(ctx); err != nil {

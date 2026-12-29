@@ -146,8 +146,14 @@ func (s *Store) ReindexFTS(ctx context.Context, opts ReindexOptions) (ReindexRes
 				var existingHash, existingErr string
 				err := s.fts.QueryRow("SELECT format_hash, err_msg FROM books_text WHERE book = ? AND format = ?", bookID, ff.Format).Scan(&existingHash, &existingErr)
 				if err == nil && existingHash == ff.SHA256 && existingErr == "" {
-					result.Skipped++
-					continue
+					var dirty int
+					if derr := s.fts.QueryRow("SELECT COUNT(*) FROM dirtied_formats WHERE book = ? AND format = ?", bookID, ff.Format).Scan(&dirty); derr != nil {
+						return result, apperr.DB("failed to query dirty queue", map[string]any{"error": derr.Error()})
+					}
+					if dirty == 0 {
+						result.Skipped++
+						continue
+					}
 				}
 				if err != nil && err != sql.ErrNoRows {
 					return result, apperr.DB("failed to query FTS state", map[string]any{"error": err.Error()})

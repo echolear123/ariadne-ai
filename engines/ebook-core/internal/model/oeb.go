@@ -15,9 +15,16 @@ type Book struct {
 	SourceFormat string         `json:"source_format"`
 	Cover        *Cover         `json:"cover"`
 
-	// Chapters 与 CoverData 仅用于引擎内部传递，不进入 OEBBook JSON。
-	Chapters  []Chapter `json:"-"`
-	CoverData []byte    `json:"-"`
+	// Chapters、CoverData 与 ResourceData 仅用于引擎内部传递，不进入 OEBBook JSON。
+	Chapters     []Chapter                  `json:"-"`
+	CoverData    []byte                     `json:"-"`
+	ResourceData map[string]ResourcePayload `json:"-"`
+}
+
+// ResourcePayload 是编码/解包阶段携带的资源字节。
+type ResourcePayload struct {
+	Data      []byte
+	MediaType string
 }
 
 // Chapter 是解码阶段产出的章节内容（供入库、全文索引与阅读器读取）。

@@ -6,6 +6,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -14,7 +16,9 @@ import (
 	"ariadne/ebook-core/internal/model"
 	"ariadne/ebook-core/internal/plugin"
 	"ariadne/ebook-core/internal/protocol"
+	"ariadne/ebook-core/internal/scrape"
 	"ariadne/ebook-core/internal/store"
+	"ariadne/ebook-core/internal/textnorm"
 )
 
 var implementedCommands = map[string]bool{
@@ -23,6 +27,7 @@ var implementedCommands = map[string]bool{
 	"import":           true,
 	"parse":            true,
 	"list":             true,
+	"search":           true,
 	"get":              true,
 	"manifest":         true,
 	"chapter":          true,
@@ -32,6 +37,8 @@ var implementedCommands = map[string]bool{
 	"fts-reindex":      true,
 	"rebuild":          true,
 	"verify":           true,
+	"convert":          true,
+	"scrape":           true,
 }
 
 var knownCommands = map[string]bool{
@@ -147,6 +154,20 @@ func Execute(ctx context.Context, libraryRoot, command string, rawPayload []byte
 			Book  model.Book            `json:"book"`
 			Cover *model.ParseCoverInfo `json:"cover"`
 		}{Book: book, Cover: coverInfo}, nil, nil
+
+	case "convert":
+		data, warnings, cerr := executeConvert(ctx, libraryRoot, payload)
+		if cerr != nil {
+			return nil, nil, cerr
+		}
+		return data, warnings, nil
+
+	case "scrape":
+		data, warnings, serr := executeScrape(ctx, libraryRoot, payload)
+		if serr != nil {
+			return nil, nil, serr
+		}
+		return data, warnings, nil
 	}
 
 	// 其余命令需要打开书库
@@ -187,6 +208,17 @@ func Execute(ctx context.Context, libraryRoot, command string, rawPayload []byte
 			return nil, nil, err
 		}
 		res, err := s.List(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		return res, nil, nil
+
+	case "search":
+		var req store.SearchOptions
+		if err := decodePayload(payload, &req); err != nil {
+			return nil, nil, err
+		}
+		res, err := s.Search(ctx, req)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -340,4 +372,197 @@ func Execute(ctx context.Context, libraryRoot, command string, rawPayload []byte
 		return res, nil, nil
 	}
 	return nil, nil, apperr.NotImplemented("command not implemented", map[string]any{"command": command})
+}
+
+// ConvertData 是 convert 命令响应。
+type ConvertData struct {
+	OutputPath string   `json:"output_path"`
+	Format     string   `json:"format"`
+	Bytes      int      `json:"bytes"`
+	Warnings   []string `json:"warnings"`
+}
+
+func executeConvert(ctx context.Context, libraryRoot string, payload []byte) (ConvertData, []string, error) {
+	var req struct {
+		BookID     int64  `json:"book_id"`
+		SourcePath string `json:"source_path"`
+		Format     string `json:"format"`
+		From       string `json:"from"`
+		To         string `json:"to"`
+		OutputPath string `json:"output_path"`
+	}
+	if err := decodePayload(payload, &req); err != nil {
+		return ConvertData{}, nil, err
+	}
+	hasBook := req.BookID > 0
+	hasSource := strings.TrimSpace(req.SourcePath) != ""
+	if hasBook == hasSource {
+		return ConvertData{}, nil, apperr.Invalid("exactly one of book_id or source_path is required", nil)
+	}
+	if hasBook && req.BookID < 0 {
+		return ConvertData{}, nil, apperr.Invalid("book_id must be positive", map[string]any{"book_id": req.BookID})
+	}
+	to := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(req.To), "."))
+	switch to {
+	case "epub", "md", "txt":
+	default:
+		return ConvertData{}, nil, apperr.Invalid("to must be one of epub, md, txt", map[string]any{"to": req.To})
+	}
+	outFormat := strings.ToUpper(to)
+	outputPath := strings.TrimSpace(req.OutputPath)
+	if outputPath == "" {
+		return ConvertData{}, nil, apperr.Invalid("output_path is required", nil)
+	}
+	parent := filepath.Dir(outputPath)
+	if st, err := os.Stat(parent); err != nil || !st.IsDir() {
+		return ConvertData{}, nil, apperr.IO("output_path parent directory does not exist", map[string]any{"output_path": outputPath})
+	}
+
+	var book model.Book
+	if hasSource {
+		decoded, _, err := store.ParseFile(ctx, req.SourcePath, req.From)
+		if err != nil {
+			return ConvertData{}, nil, err
+		}
+		book = decoded
+	} else {
+		s, err := store.Open(libraryRoot)
+		if err != nil {
+			return ConvertData{}, nil, err
+		}
+		defer s.Close()
+		format := strings.TrimSpace(req.Format)
+		if format == "" {
+			detail, gerr := s.GetBook(req.BookID)
+			if gerr != nil {
+				return ConvertData{}, nil, gerr
+			}
+			for _, want := range []string{"EPUB", "AZW3", "MOBI", "PDF", "TXT", "MD", "CBZ"} {
+				for _, have := range detail.Formats {
+					if have == want {
+						format = want
+						break
+					}
+				}
+				if format != "" {
+					break
+				}
+			}
+		}
+		_, _, decoded, derr := s.DecodeFormat(ctx, req.BookID, format)
+		if derr != nil {
+			return ConvertData{}, nil, derr
+		}
+		book = decoded
+	}
+
+	codec, ok := plugin.LookupFormat(outFormat)
+	if !ok || codec.Encode == nil {
+		return ConvertData{}, nil, apperr.UnsupportedFormat("conversion to format is not supported", map[string]any{"to": outFormat})
+	}
+	raw, err := codec.Encode(ctx, book, plugin.EncodeOptions{Format: outFormat})
+	if err != nil {
+		return ConvertData{}, nil, err
+	}
+	if err := os.WriteFile(outputPath, raw, 0o644); err != nil {
+		return ConvertData{}, nil, apperr.IO("failed to write converted file", map[string]any{"output_path": outputPath, "error": err.Error()})
+	}
+	return ConvertData{
+		OutputPath: outputPath,
+		Format:     outFormat,
+		Bytes:      len(raw),
+		Warnings:   []string{},
+	}, nil, nil
+}
+
+// ProviderError 是单个元数据源的失败信息。
+type ProviderError struct {
+	Provider string `json:"provider"`
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+}
+
+// ScrapeData 是 scrape 命令响应。
+type ScrapeData struct {
+	Candidates     []model.ScrapeCandidate `json:"candidates"`
+	ProviderErrors []ProviderError         `json:"provider_errors"`
+}
+
+func executeScrape(ctx context.Context, libraryRoot string, payload []byte) (ScrapeData, []string, error) {
+	var req struct {
+		BookID    int64    `json:"book_id"`
+		ISBN      string   `json:"isbn"`
+		Title     string   `json:"title"`
+		Authors   []string `json:"authors"`
+		Providers []string `json:"providers"`
+	}
+	if err := decodePayload(payload, &req); err != nil {
+		return ScrapeData{}, nil, err
+	}
+	query := plugin.ScrapeQuery{}
+	if req.BookID > 0 {
+		s, err := store.Open(libraryRoot)
+		if err != nil {
+			return ScrapeData{}, nil, err
+		}
+		detail, gerr := s.GetBook(req.BookID)
+		_ = s.Close()
+		if gerr != nil {
+			return ScrapeData{}, nil, gerr
+		}
+		query.ISBN = detail.ISBN
+		query.Title = detail.Title
+		query.Authors = append([]string(nil), detail.Authors...)
+	} else if req.BookID < 0 {
+		return ScrapeData{}, nil, apperr.Invalid("book_id must be positive", map[string]any{"book_id": req.BookID})
+	}
+	if raw := strings.TrimSpace(req.ISBN); raw != "" {
+		norm, ok := textnorm.NormalizeISBN(raw)
+		if !ok {
+			return ScrapeData{}, nil, apperr.Invalid("invalid isbn", map[string]any{"field": "isbn", "value": req.ISBN})
+		}
+		query.ISBN = norm
+	}
+	if title := strings.TrimSpace(req.Title); title != "" {
+		query.Title = title
+	}
+	if len(req.Authors) > 0 {
+		query.Authors = append([]string(nil), req.Authors...)
+	}
+	if strings.TrimSpace(query.ISBN) == "" && strings.TrimSpace(query.Title) == "" && len(query.Authors) == 0 {
+		return ScrapeData{}, nil, apperr.Invalid("at least one of book_id, isbn, title or authors is required", nil)
+	}
+	providers := req.Providers
+	if len(providers) == 0 {
+		providers = []string{"openlibrary", "google_books"}
+	}
+	result := ScrapeData{
+		Candidates:     []model.ScrapeCandidate{},
+		ProviderErrors: []ProviderError{},
+	}
+	for _, name := range providers {
+		name = strings.TrimSpace(name)
+		fn, ok := plugin.LookupScraper(name)
+		if !ok {
+			result.ProviderErrors = append(result.ProviderErrors, ProviderError{
+				Provider: name, Code: "E_INVALID_INPUT", Message: "unknown metadata provider",
+			})
+			continue
+		}
+		cands, err := fn(ctx, query, scrape.DefaultFetch)
+		if err != nil {
+			ae := apperr.From(err)
+			result.ProviderErrors = append(result.ProviderErrors, ProviderError{
+				Provider: name, Code: ae.Code, Message: ae.Message,
+			})
+			continue
+		}
+		for _, cand := range cands {
+			if strings.TrimSpace(cand.Provider) == "" {
+				cand.Provider = name
+			}
+			result.Candidates = append(result.Candidates, cand)
+		}
+	}
+	return result, nil, nil
 }

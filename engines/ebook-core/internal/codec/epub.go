@@ -467,7 +467,7 @@ func decodeEPUB(ctx context.Context, src plugin.Source) (model.Book, error) {
 			if meta.TitleSort == "" {
 				meta.TitleSort = content
 			}
-		case "rating":
+		case "rating", "calibre:rating":
 			if n, err := strconv.Atoi(content); err == nil {
 				if n > 5 && n <= 10 {
 					n = n / 2
