@@ -27,35 +27,45 @@ import {
   candidateToFormPatch,
 } from './library/libraryUtils.js'
 
-function BookCover({ bookId, size = 'thumb', alt = '' }) {
+function BookCover({ bookId, alt = '' }) {
   const [src, setSrc] = useState('')
+  const [visible, setVisible] = useState(false)
+  const boxRef = useRef(null)
   useEffect(() => {
-    let alive = true
-    let url = ''
-    setSrc('')
-    fetchLibraryCover(bookId, size)
-      .then((u) => {
-        if (!alive) {
-          if (u) URL.revokeObjectURL(u)
-          return
-        }
-        url = u || ''
-        setSrc(url)
-      })
-      .catch(() => { if (alive) setSrc('') })
-    return () => {
-      alive = false
-      if (url) URL.revokeObjectURL(url)
+    const el = boxRef.current
+    if (!el) return
+    if (typeof IntersectionObserver === 'undefined') {
+      setVisible(true)
+      return
     }
-  }, [bookId, size])
-  if (!src) {
-    return (
-      <div className="library-cover-fallback" aria-hidden="true">
-        <PixelMazeMark size={38} />
-      </div>
-    )
-  }
-  return <img className="library-cover-img" src={src} alt={alt} loading="lazy" />
+    const io = new IntersectionObserver((entries) => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setVisible(true)
+        io.disconnect()
+      }
+    }, { rootMargin: '240px' })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [])
+  useEffect(() => {
+    if (!visible) return
+    let alive = true
+    fetchLibraryCover(bookId, 'thumb')
+      .then((u) => { if (alive) setSrc(u || '') })
+      .catch(() => { if (alive) setSrc('') })
+    return () => { alive = false }
+  }, [bookId, visible])
+  return (
+    <div ref={boxRef} className="library-cover-box">
+      {src
+        ? <img className="library-cover-img" src={src} alt={alt} loading="lazy" />
+        : (
+          <div className="library-cover-fallback" aria-hidden="true">
+            <PixelMazeMark size={38} />
+          </div>
+        )}
+    </div>
+  )
 }
 
 function TagList({ tags = [] }) {
@@ -246,6 +256,7 @@ export default function LibraryPage() {
   const [showOpds, setShowOpds] = useState(false)
   const fileInputRef = useRef(null)
   const dragDepth = useRef(0)
+  const secondaryTimersRef = useRef([])
   const opdsUrl = useMemo(() => getLibraryOpdsUrl(), [])
 
   const composedQuery = useMemo(() => composeLibraryQuery(query, filters), [query, filters])
@@ -256,6 +267,11 @@ export default function LibraryPage() {
 
   useEffect(() => {
     let cancelled = false
+    const timers = secondaryTimersRef.current
+    const clearTimers = () => {
+      while (timers.length) clearTimeout(timers.pop())
+    }
+    clearTimers()
     setLoading(true)
     listLibraryBooks({
       q: composedQuery,
@@ -266,9 +282,27 @@ export default function LibraryPage() {
     })
       .then((data) => {
         if (cancelled) return
-        setBooks(data.items || [])
-        setTotal(Number(data.total || 0))
+        const items = data.items || []
+        const totalCount = Number(data.total || 0)
+        setBooks(items)
+        setTotal(totalCount)
         setError('')
+        clearTimers()
+        // 非关键首屏请求延后；全量书籍在一页内时直接本地派生筛选项，省去 500 条请求
+        if (!composedQuery && page === 0 && totalCount <= items.length) {
+          setFilterOptions(collectFilterOptions(items))
+        } else {
+          timers.push(setTimeout(() => {
+            if (cancelled) return
+            listLibraryBooks({ limit: 500, offset: 0, sort: 'title', order: 'asc' })
+              .then((res) => { if (!cancelled) setFilterOptions(collectFilterOptions(res.items || [])) })
+              .catch(() => {})
+          }, 300))
+        }
+        timers.push(setTimeout(() => {
+          if (cancelled) return
+          getLibraryStatus().then((s) => { if (!cancelled) setStatus(s) }).catch(() => {})
+        }, 450))
       })
       .catch((err) => {
         if (cancelled) return
@@ -277,17 +311,11 @@ export default function LibraryPage() {
         setError(err.message || '加载失败')
       })
       .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      clearTimers()
+    }
   }, [composedQuery, page, pageSize, sort, order, refreshKey])
-
-  useEffect(() => {
-    let cancelled = false
-    getLibraryStatus().then((s) => { if (!cancelled) setStatus(s) }).catch(() => {})
-    listLibraryBooks({ limit: 500, offset: 0, sort: 'title', order: 'asc' })
-      .then((data) => { if (!cancelled) setFilterOptions(collectFilterOptions(data.items || [])) })
-      .catch(() => {})
-    return () => { cancelled = true }
-  }, [refreshKey])
 
   function applySearch(raw = queryInput) {
     setQuery(String(raw || '').trim())

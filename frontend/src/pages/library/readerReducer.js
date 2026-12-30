@@ -221,6 +221,47 @@ export function resolveTocChapterId(href, chapters) {
   return ''
 }
 
+function safeDecode(value) {
+  try { return decodeURIComponent(value) } catch { return value }
+}
+
+// 解析正文内的 EPUB 相对链接，避免浏览器把 xhtml 相对路径当作 SPA 路由跳转
+export function resolveContentLink(href, currentHref, chapters) {
+  const raw = String(href || '').trim()
+  if (!raw) return { kind: 'none' }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) {
+    if (/^https?:/i.test(raw) || /^mailto:/i.test(raw)) return { kind: 'external', url: raw }
+    return { kind: 'none' }
+  }
+  if (raw.startsWith('#')) {
+    return { kind: 'fragment', anchor: safeDecode(raw.slice(1)) }
+  }
+  let target = safeDecode(raw.split('#')[0])
+  let anchor = safeDecode(raw.split('#').slice(1).join('#'))
+  try {
+    const base = `https://reader.local/${String(currentHref || '').replace(/^\/+/, '')}`
+    const url = new URL(raw, base)
+    target = safeDecode(url.pathname.replace(/^\/+/, ''))
+    anchor = safeDecode(url.hash.replace(/^#/, ''))
+  } catch {
+    // 保留手工拆分结果
+  }
+  const clean = s => String(s || '').replace(/^\.?\//, '').split('#')[0].trim()
+  const current = clean(currentHref)
+  const resolved = clean(target)
+  if (!resolved) return anchor ? { kind: 'fragment', anchor } : { kind: 'none' }
+  if (current && resolved === current) return { kind: 'fragment', anchor }
+  const list = Array.isArray(chapters) ? chapters : []
+  const byPath = list.find(ch => clean(ch.href) === resolved)
+  const byBase = byPath ? null : list.find(ch => {
+    const chPath = clean(ch.href)
+    return chPath.split('/').pop() === resolved.split('/').pop()
+  })
+  const found = byPath || byBase
+  if (found) return { kind: 'chapter', chapterId: String(found.id), anchor }
+  return { kind: 'none', target: resolved, anchor }
+}
+
 export function computeOverallPercent(chapterCount, chapterIndex, withinChapter) {
   const count = Math.max(1, Number(chapterCount) || 1)
   const idx = Math.min(count - 1, Math.max(0, Number(chapterIndex) || 0))

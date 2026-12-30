@@ -26,6 +26,7 @@ import {
   extractAnchorOffset,
   resolveAnchorChapter,
   resolveTocChapterId,
+  resolveContentLink,
   computeOverallPercent,
 } from './library/readerReducer.js'
 import { FONT_OPTIONS, THEME_OPTIONS, READER_FONT_STACKS } from './library/libraryUtils.js'
@@ -201,6 +202,7 @@ export default function ReaderPage() {
   const pageInfoRef = useRef({ pageIndex: 0, pageCount: 1 })
   const scrollWithinRef = useRef(0)
   const pendingOffsetRef = useRef(0)
+  const pendingAnchorRef = useRef('')
   const progressRef = useRef({ timer: null, lastAt: 0, pending: null, lastKey: '' })
   const aiAbortRef = useRef(null)
   const aiConvIdRef = useRef(null)
@@ -441,14 +443,36 @@ export default function ReaderPage() {
             setPageIndex(targetPage)
           }
         }
+        if (pendingAnchorRef.current) {
+          const anchor = pendingAnchorRef.current
+          pendingAnchorRef.current = ''
+          let target = null
+          try { target = el.querySelector(`#${window.CSS && window.CSS.escape ? window.CSS.escape(anchor) : anchor}`) } catch { target = null }
+          if (target) {
+            const targetPage = Math.min(pages - 1, Math.max(0, Math.round((target.offsetLeft || 0) / (w + PAGE_GAP))))
+            if (targetPage > 0) {
+              pageInfoRef.current = { pageIndex: targetPage, pageCount: pages }
+              setPageIndex(targetPage)
+            }
+          }
+        }
       }
-    } else if (pendingOffsetRef.current > 0 && scrollViewportRef.current) {
-      const elScroll = scrollViewportRef.current
-      const len = Math.max(1, (state.chapter.text || '').length)
-      const ratio = Math.min(1, pendingOffsetRef.current / len)
-      const top = Math.max(0, (elScroll.scrollHeight - elScroll.clientHeight) * ratio)
-      pendingOffsetRef.current = 0
-      requestAnimationFrame(() => { elScroll.scrollTop = top })
+    } else {
+      if (pendingOffsetRef.current > 0 && scrollViewportRef.current) {
+        const elScroll = scrollViewportRef.current
+        const len = Math.max(1, (state.chapter.text || '').length)
+        const ratio = Math.min(1, pendingOffsetRef.current / len)
+        const top = Math.max(0, (elScroll.scrollHeight - elScroll.clientHeight) * ratio)
+        pendingOffsetRef.current = 0
+        requestAnimationFrame(() => { elScroll.scrollTop = top })
+      }
+      if (pendingAnchorRef.current) {
+        const anchor = pendingAnchorRef.current
+        pendingAnchorRef.current = ''
+        let target = null
+        try { target = el.querySelector(`#${window.CSS && window.CSS.escape ? window.CSS.escape(anchor) : anchor}`) } catch { target = null }
+        if (target) requestAnimationFrame(() => target.scrollIntoView({ block: 'start' }))
+      }
     }
   }, [state.status, state.chapter, state.mode, pageWidth, state.format, settings.font, settings.fontSize, settings.lineHeight, chapterAnnotationsKey])
 
@@ -514,6 +538,54 @@ export default function ReaderPage() {
   }, [flipPage])
 
   // ---------- 划词与批注 ----------
+
+  function jumpToAnchorElement(anchor) {
+    if (!anchor) return
+    const root = contentRef.current
+    if (!root) return
+    let target = null
+    try { target = root.querySelector(`#${window.CSS && window.CSS.escape ? window.CSS.escape(anchor) : anchor}`) } catch { target = null }
+    if (!target) return
+    if (stateRef.current.mode === 'scroll') {
+      target.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      return
+    }
+    const w = pageWidth || pageInfoRef.current.pageWidth || 0
+    if (w > 0) {
+      const page = Math.min(
+        Math.max(0, pageInfoRef.current.pageCount - 1),
+        Math.max(0, Math.round((target.offsetLeft || 0) / (w + PAGE_GAP))),
+      )
+      goToPage(page)
+    }
+  }
+
+  function handleContentClick(e) {
+    const anchorEl = e.target && e.target.closest ? e.target.closest('a[href]') : null
+    if (!anchorEl) return
+    const href = anchorEl.getAttribute('href') || ''
+    if (!href) return
+    const link = resolveContentLink(href, stateRef.current.chapter?.href || '', stateRef.current.chapters || [])
+    if (link.kind === 'external') {
+      e.preventDefault()
+      window.open(link.url, '_blank', 'noopener,noreferrer')
+      return
+    }
+    e.preventDefault()
+    if (link.kind === 'fragment') {
+      jumpToAnchorElement(link.anchor)
+      return
+    }
+    if (link.kind === 'chapter') {
+      if (link.anchor) pendingAnchorRef.current = link.anchor
+      if (String(link.chapterId) === String(stateRef.current.chapterId)) {
+        jumpToAnchorElement(link.anchor)
+        pendingAnchorRef.current = ''
+      } else {
+        loadChapter(link.chapterId)
+      }
+    }
+  }
 
   function handleSelectionEnd() {
     const selection = window.getSelection()
@@ -874,6 +946,7 @@ export default function ReaderPage() {
               <div
                 className="reader-page-viewport"
                 ref={pageViewportRef}
+                onClick={handleContentClick}
                 onMouseUp={handleSelectionEnd}
                 onKeyUp={handleSelectionEnd}
               >
@@ -899,6 +972,7 @@ export default function ReaderPage() {
               className="reader-scroll-viewport"
               ref={scrollViewportRef}
               onScroll={handleScroll}
+              onClick={handleContentClick}
               onMouseUp={handleSelectionEnd}
               onKeyUp={handleSelectionEnd}
             >

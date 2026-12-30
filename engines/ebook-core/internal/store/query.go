@@ -144,12 +144,12 @@ func (s *Store) listBooks(q dbtx, opts ListOptions) (ListResult, error) {
 	if err := rows.Err(); err != nil {
 		return ListResult{}, apperr.DB("failed to iterate books", map[string]any{"error": err.Error()})
 	}
-	items := make([]model.BookSummary, 0, len(ids))
-	for _, id := range ids {
-		detail, err := loadBookDetail(q, id)
-		if err != nil {
-			return ListResult{}, err
-		}
+	details, err := loadBookDetailsBatch(q, ids)
+	if err != nil {
+		return ListResult{}, err
+	}
+	items := make([]model.BookSummary, 0, len(details))
+	for _, detail := range details {
 		items = append(items, detail.BookSummary)
 	}
 	return ListResult{Total: total, Items: items}, nil

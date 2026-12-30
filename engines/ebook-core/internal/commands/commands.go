@@ -97,6 +97,12 @@ func parsePatch(raw json.RawMessage) (store.MetadataPatch, error) {
 
 // Execute 执行一个 CLI 命令，返回响应数据、warnings 与错误。
 func Execute(ctx context.Context, libraryRoot, command string, rawPayload []byte) (any, []string, error) {
+	return ExecuteWithStore(ctx, nil, libraryRoot, command, rawPayload)
+}
+
+// ExecuteWithStore 复用外部传入的 Store（serve 常驻模式），避免每次命令重复打开数据库与迁移。
+// 当 s 为 nil 时回退为每次打开/关闭，与 CLI 行为完全一致。
+func ExecuteWithStore(ctx context.Context, persistent *store.Store, libraryRoot, command string, rawPayload []byte) (any, []string, error) {
 	if !knownCommands[command] {
 		return nil, nil, apperr.Invalid("unknown command: "+command, map[string]any{"command": command})
 	}
@@ -117,6 +123,9 @@ func Execute(ctx context.Context, libraryRoot, command string, rawPayload []byte
 
 	switch command {
 	case "init":
+		if persistent != nil {
+			return persistent.InitResult(), nil, nil
+		}
 		result, err := store.Init(libraryRoot)
 		if err != nil {
 			return nil, nil, err
@@ -156,26 +165,30 @@ func Execute(ctx context.Context, libraryRoot, command string, rawPayload []byte
 		}{Book: book, Cover: coverInfo}, nil, nil
 
 	case "convert":
-		data, warnings, cerr := executeConvert(ctx, libraryRoot, payload)
+		data, warnings, cerr := executeConvert(ctx, libraryRoot, persistent, payload)
 		if cerr != nil {
 			return nil, nil, cerr
 		}
 		return data, warnings, nil
 
 	case "scrape":
-		data, warnings, serr := executeScrape(ctx, libraryRoot, payload)
+		data, warnings, serr := executeScrape(ctx, libraryRoot, persistent, payload)
 		if serr != nil {
 			return nil, nil, serr
 		}
 		return data, warnings, nil
 	}
 
-	// 其余命令需要打开书库
-	s, err := store.Open(libraryRoot)
-	if err != nil {
-		return nil, nil, err
+	// 其余命令需要打开书库；serve 模式下复用常驻 Store
+	s := persistent
+	if s == nil {
+		opened, err := store.Open(libraryRoot)
+		if err != nil {
+			return nil, nil, err
+		}
+		s = opened
+		defer s.Close()
 	}
-	defer s.Close()
 
 	switch command {
 	case "import":
@@ -382,7 +395,7 @@ type ConvertData struct {
 	Warnings   []string `json:"warnings"`
 }
 
-func executeConvert(ctx context.Context, libraryRoot string, payload []byte) (ConvertData, []string, error) {
+func executeConvert(ctx context.Context, libraryRoot string, persistent *store.Store, payload []byte) (ConvertData, []string, error) {
 	var req struct {
 		BookID     int64  `json:"book_id"`
 		SourcePath string `json:"source_path"`
@@ -426,11 +439,15 @@ func executeConvert(ctx context.Context, libraryRoot string, payload []byte) (Co
 		}
 		book = decoded
 	} else {
-		s, err := store.Open(libraryRoot)
-		if err != nil {
-			return ConvertData{}, nil, err
+		s := persistent
+		if s == nil {
+			opened, err := store.Open(libraryRoot)
+			if err != nil {
+				return ConvertData{}, nil, err
+			}
+			s = opened
+			defer s.Close()
 		}
-		defer s.Close()
 		format := strings.TrimSpace(req.Format)
 		if format == "" {
 			detail, gerr := s.GetBook(req.BookID)
@@ -488,7 +505,7 @@ type ScrapeData struct {
 	ProviderErrors []ProviderError         `json:"provider_errors"`
 }
 
-func executeScrape(ctx context.Context, libraryRoot string, payload []byte) (ScrapeData, []string, error) {
+func executeScrape(ctx context.Context, libraryRoot string, persistent *store.Store, payload []byte) (ScrapeData, []string, error) {
 	var req struct {
 		BookID    int64    `json:"book_id"`
 		ISBN      string   `json:"isbn"`
@@ -501,12 +518,16 @@ func executeScrape(ctx context.Context, libraryRoot string, payload []byte) (Scr
 	}
 	query := plugin.ScrapeQuery{}
 	if req.BookID > 0 {
-		s, err := store.Open(libraryRoot)
-		if err != nil {
-			return ScrapeData{}, nil, err
+		s := persistent
+		if s == nil {
+			opened, err := store.Open(libraryRoot)
+			if err != nil {
+				return ScrapeData{}, nil, err
+			}
+			s = opened
+			defer s.Close()
 		}
 		detail, gerr := s.GetBook(req.BookID)
-		_ = s.Close()
 		if gerr != nil {
 			return ScrapeData{}, nil, gerr
 		}

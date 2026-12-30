@@ -803,6 +803,16 @@ Python 调用层另有本地错误码（不来自 CLI 退出码）：
 
 映射规则：REST 层依据错误码返回 HTTP 状态（`E_INVALID_INPUT`→400，`E_NOT_FOUND`→404，`E_DUPLICATE/E_CONFLICT`→409，`E_UNSUPPORTED_FORMAT`→415，`E_PARSE_FAILED`→422，`E_ENGINE_MISSING/E_ENGINE_EXEC/E_ENGINE_TIMEOUT`→503，其余→500）。
 
+### 5.5 常驻 HTTP RPC 模式（`serve`）与阅读缓存（性能扩展）
+
+为消除 Windows 子进程冷启动开销，`ebook-core` 提供与 CLI 完全同契约的常驻模式：
+
+- **启动**：`bin/ebook-core [--library-root <dir>] serve --addr 127.0.0.1:0`（`--addr` 仅 `serve` 支持，缺省 `127.0.0.1:0` 由系统分配端口）。启动成功后向 **stdout 首行** 输出实际监听地址 `host:port`（如 `127.0.0.1:53123`），之后 stdout 不再输出 CLI 信封；诊断日志仍只写 stderr。
+- **RPC 调用**：`POST /rpc/<command>`，请求体为该命令的 JSON 参数对象（≤ 1 MiB，空体等价 `{}`），响应体为与 5.1/5.2 **完全一致** 的 JSON 信封（HTTP 200；命令级错误仍以 `ok:false` 信封返回，`meta.elapsed_ms` 记录 Go 内部执行耗时）。仅支持 `POST`，其他方法返回 405 错误信封。
+- **常驻生命周期**：`serve` 启动时打开 `metadata.db` 与 `full-text-search.db` 并执行一次 schema 迁移；进程内复用 SQLite 连接池；所有写入仍统一收口 Go 引擎（Python 侧只读规则不变）。
+- **阅读缓存**：进程内维护最近 8 本书的已解析 `OEBBook` LRU（键为 `book_id + format + sha256`），用于加速 `manifest` / `chapter` / `extract-resource`；文件哈希变化时 key 自然失效，旧条目按 LRU 逐出。
+- **Python 客户端**：`services/library_service.py` 优先通过持久化 HTTP/1.1 Keep-Alive 连接常驻 `serve`；进程异常退出或连接断开时自动重启并重试一次，启动失败时降级回原有 CLI 调用；主进程退出（`atexit` / `SIGTERM` / `SIGINT` / `SIGBREAK`）负责回收常驻子进程，避免留下孤儿进程。
+
 ---
 
 ## 6. Search DSL（冻结 v1）

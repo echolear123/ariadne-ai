@@ -11,6 +11,7 @@ import {
   extractAnchorOffset,
   resolveAnchorChapter,
   resolveTocChapterId,
+  resolveContentLink,
   computeOverallPercent,
 } from '../src/pages/library/readerReducer.js'
 import {
@@ -71,6 +72,39 @@ test('buildCalibreUri / buildReaderPath / 锚点工具函数', () => {
   assert.equal(resolveTocChapterId('missing.xhtml', [{ id: 'c1', href: 'text/c1.xhtml' }]), '')
   assert.equal(computeOverallPercent(4, 1, 0.5), 0.375)
   assert.equal(computeOverallPercent(4, 10, 2), 1)
+})
+
+test('resolveContentLink 解析 EPUB 目录页/正文内的相对链接', () => {
+  const chapters = [
+    { id: 'pg-header', href: '4682337957328675913_2600-h-0.htm.xhtml' },
+    { id: 'item4', href: '4682337957328675913_2600-h-1.htm.xhtml' },
+    { id: 'nested', href: 'Text/part1/ch2.xhtml' },
+  ]
+  assert.deepEqual(
+    resolveContentLink('4682337957328675913_2600-h-1.htm.xhtml#link2HCH0001', '4682337957328675913_2600-h-0.htm.xhtml', chapters),
+    { kind: 'chapter', chapterId: 'item4', anchor: 'link2HCH0001' },
+  )
+  // 同书同章节仅锚点
+  assert.deepEqual(
+    resolveContentLink('4682337957328675913_2600-h-0.htm.xhtml#pgepubid00001', '4682337957328675913_2600-h-0.htm.xhtml', chapters),
+    { kind: 'fragment', anchor: 'pgepubid00001' },
+  )
+  assert.deepEqual(resolveContentLink('#pg-header', 'x.xhtml', chapters), { kind: 'fragment', anchor: 'pg-header' })
+  // 相对路径解析
+  assert.deepEqual(
+    resolveContentLink('ch2.xhtml#sec1', 'Text/part1/contents.xhtml', chapters),
+    { kind: 'chapter', chapterId: 'nested', anchor: 'sec1' },
+  )
+  // URL 编码与外部/危险协议
+  assert.deepEqual(
+    resolveContentLink('Text/part1/ch2.xhtml#%E7%AC%AC%E4%B8%80%E8%8A%82', 'index.xhtml', chapters),
+    { kind: 'chapter', chapterId: 'nested', anchor: '第一节' },
+  )
+  assert.equal(resolveContentLink('https://example.com/a', 'x.xhtml', chapters).kind, 'external')
+  assert.equal(resolveContentLink('mailto:a@b.com', 'x.xhtml', chapters).kind, 'external')
+  assert.equal(resolveContentLink('javascript:alert(1)', 'x.xhtml', chapters).kind, 'none')
+  assert.equal(resolveContentLink('/api/library/books/1/resources/a.jpg', 'x.xhtml', chapters).kind, 'none')
+  assert.equal(resolveContentLink('other.xhtml', 'x.xhtml', chapters).kind, 'none')
 })
 
 test('readerReducer 加载 / 章节 / 模式 / 批注 / 抽屉不可变更新', () => {

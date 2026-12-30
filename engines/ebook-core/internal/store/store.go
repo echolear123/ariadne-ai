@@ -29,6 +29,8 @@ type Store struct {
 
 	meta *sql.DB
 	fts  *sql.DB
+
+	readerCache *readerCache
 }
 
 type dbtx interface {
@@ -93,7 +95,7 @@ func Open(root string) (*Store, error) {
 		_ = fts.Close()
 		return nil, err
 	}
-	s := &Store{Root: absRoot, BooksDir: booksDir, meta: meta, fts: fts}
+	s := &Store{Root: absRoot, BooksDir: booksDir, meta: meta, fts: fts, readerCache: newReaderCache(8)}
 	if err := s.ensureLibraryInfo(); err != nil {
 		_ = s.Close()
 		return nil, err
@@ -130,6 +132,17 @@ func Init(root string) (result InitResult, err error) {
 		SchemaVersion: metadataSchemaVersion,
 		Created:       created,
 	}, nil
+}
+
+// InitResult 返回已打开 Store 的初始化信息（不重新执行迁移）。
+func (s *Store) InitResult() InitResult {
+	return InitResult{
+		LibraryRoot:   s.Root,
+		MetadataDB:    filepath.Join(s.Root, "metadata.db"),
+		FTSDB:         filepath.Join(s.Root, "full-text-search.db"),
+		SchemaVersion: metadataSchemaVersion,
+		Created:       false,
+	}
 }
 
 func (s *Store) ensureLibraryInfo() error {
@@ -288,7 +301,7 @@ func (s *fileSource) ReadAt(p []byte, off int64) (int, error) { return s.f.ReadA
 func (s *fileSource) Size() int64                             { return s.size }
 func (s *fileSource) Name() string                            { return s.name }
 
-// decodeBookFormat 从书库中解码指定书/格式的文件。
+// decodeBookFormat 从书库中解码指定书/格式的文件（命中 readerCache 时跳过磁盘解包）。
 func (s *Store) decodeBookFormat(ctx context.Context, bookID int64, formatOpt string) (model.BookDetail, model.FormatFile, model.Book, error) {
 	detail, err := s.GetBook(bookID)
 	if err != nil {
@@ -298,6 +311,12 @@ func (s *Store) decodeBookFormat(ctx context.Context, bookID int64, formatOpt st
 	if err != nil {
 		return model.BookDetail{}, model.FormatFile{}, model.Book{}, err
 	}
+	key := readerCacheKey{bookID: bookID, format: ff.Format, sha256: ff.SHA256}
+	if s.readerCache != nil {
+		if book, ok := s.readerCache.get(key); ok {
+			return detail, ff, book, nil
+		}
+	}
 	fullPath, err := s.bookFilePath(detail.Path, ff.Name)
 	if err != nil {
 		return model.BookDetail{}, model.FormatFile{}, model.Book{}, err
@@ -305,6 +324,9 @@ func (s *Store) decodeBookFormat(ctx context.Context, bookID int64, formatOpt st
 	book, err := decodeFile(ctx, fullPath, ff.Format)
 	if err != nil {
 		return model.BookDetail{}, model.FormatFile{}, model.Book{}, err
+	}
+	if s.readerCache != nil {
+		s.readerCache.put(key, book)
 	}
 	return detail, ff, book, nil
 }

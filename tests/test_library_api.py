@@ -105,9 +105,12 @@ class ApiHarness:
         (self.book_dir / "metadata.opf").write_text("<package/>", encoding="utf-8")
         # 最小 metadata.db 供 status 只读统计
         conn = sqlite3.connect(str(self.lib_root / "metadata.db"))
-        conn.execute("CREATE TABLE books (id INTEGER PRIMARY KEY)")
+        conn.execute("CREATE TABLE books (id INTEGER PRIMARY KEY, path TEXT, cover TEXT)")
         conn.execute("CREATE TABLE formats (id INTEGER PRIMARY KEY)")
-        conn.executemany("INSERT INTO books(id) VALUES (?)", [(1,), (2,)])
+        conn.executemany(
+            "INSERT INTO books(id, path, cover) VALUES (?, ?, ?)",
+            [(1, "Author A/测试书 (1)", "cover.jpg"), (2, "Author A/第2本书 (2)", None)],
+        )
         conn.executemany("INSERT INTO formats(id) VALUES (?)", [(1,), (2,), (3,)])
         conn.commit()
         conn.close()
@@ -378,6 +381,7 @@ def test_upload_import_metadata_and_temp_cleanup(api):
 
 
 def test_cover_etag_and_file_download(api):
+    engine_calls_before = len(api.calls)
     resp = api.client.get("/api/library/books/1/cover", headers=AUTH)
     assert resp.status_code == 200
     assert resp.data == JPEG_BYTES
@@ -394,6 +398,8 @@ def test_cover_etag_and_file_download(api):
 
     assert api.client.get("/api/library/books/2/cover", headers=AUTH).status_code == 404
     assert api.client.get("/api/library/books/1/cover?size=huge", headers=AUTH).status_code == 400
+    # 封面请求绝不触发 ebook-core（runner 调用次数不变）
+    assert len(api.calls) == engine_calls_before
 
     download = api.client.get("/api/library/books/1/file/EPUB", headers=AUTH)
     assert download.status_code == 200 and download.data == EPUB_BYTES

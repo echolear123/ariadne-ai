@@ -16,14 +16,20 @@
 
 from __future__ import annotations
 
+import atexit
 import hashlib
+import http.client
 import json
+import queue
 import shutil
+import signal
+import socket
 import sqlite3
 import subprocess
 import tempfile
 import threading
 import time
+from urllib.parse import quote
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -601,6 +607,242 @@ def _row_to_annotation(row: sqlite3.Row) -> Dict[str, Any]:
 # 服务工厂
 # ============================================================
 
+class _ServeTimeout(Exception):
+    """常驻 serve 请求超时（不降级 CLI，避免重复执行写命令）。"""
+
+
+class _ServeClient:
+    """ebook-core serve 常驻进程客户端：持久化 HTTP/1.1 Keep-Alive，崩溃自动重启。"""
+
+    def __init__(self, engine_path: Path, library_root: Path, timeout_seconds: float,
+                 on_debug: Optional[DebugCallback] = None,
+                 log: Optional[LogCallback] = None) -> None:
+        self.engine_path = str(engine_path)
+        self.library_root = str(library_root)
+        self.timeout_seconds = float(timeout_seconds)
+        self._on_debug = on_debug
+        self._log = log
+        self._lock = threading.RLock()
+        self._proc: Optional[subprocess.Popen] = None
+        self._conn: Optional[http.client.HTTPConnection] = None
+        self._host = ""
+        self._port = 0
+        self.addr = ""
+        self._startup_timeout = min(10.0, max(2.0, float(timeout_seconds)))
+
+    def _debug(self, action: str, detail: Any) -> None:
+        if self._on_debug is not None:
+            self._on_debug("library_service", action, detail)
+
+    def _log_error(self, message: str) -> None:
+        if self._log is not None:
+            self._log("library_service", "ERROR", message)
+
+    def _terminate_locked(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+            self._conn = None
+        proc = self._proc
+        self._proc = None
+        self.addr = ""
+        self._host = ""
+        self._port = 0
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=2.0)
+            except Exception:
+                pass
+            try:
+                if proc.stdout is not None:
+                    proc.stdout.close()
+            except Exception:
+                pass
+
+    def _read_first_line(self, proc: subprocess.Popen) -> str:
+        if proc.stdout is None:
+            return ""
+        q: "queue.Queue[str]" = queue.Queue(maxsize=1)
+
+        def _reader() -> None:
+            try:
+                q.put(proc.stdout.readline() or "")
+            except Exception:
+                q.put("")
+
+        thread = threading.Thread(target=_reader, daemon=True)
+        thread.start()
+        try:
+            return q.get(timeout=self._startup_timeout)
+        except queue.Empty:
+            return ""
+
+    def _start_locked(self) -> None:
+        self._terminate_locked()
+        argv = [
+            self.engine_path,
+            "--library-root",
+            self.library_root,
+            "serve",
+            "--addr",
+            "127.0.0.1:0",
+        ]
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            bufsize=1,
+        )
+        first_line = self._read_first_line(proc)
+        addr = first_line.strip()
+        host, sep, port_text = addr.rpartition(":")
+        try:
+            port = int(port_text)
+        except ValueError:
+            port = 0
+        if not sep or not host or port <= 0:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                proc.wait(timeout=2.0)
+            except Exception:
+                pass
+            try:
+                if proc.stdout is not None:
+                    proc.stdout.close()
+            except Exception:
+                pass
+            raise RuntimeError(f"ebook-core serve failed to announce address (got {first_line!r})")
+        self._proc = proc
+        self.addr = addr
+        self._host = host
+        self._port = port
+        self._conn = http.client.HTTPConnection(host, port, timeout=self.timeout_seconds)
+        self._debug("serve_start", {"addr": addr, "pid": proc.pid})
+
+    def _target(self) -> str:
+        if self._host == "127.0.0.1" or self._host == "localhost":
+            return f"http://{self._host}:{self._port}/"
+        return f"http://{self._host}:{self._port}/"
+
+    def _send_locked(self, command: str, body: str) -> Tuple[int, str]:
+        if self._proc is None or self._proc.poll() is not None or self._conn is None:
+            self._start_locked()
+        assert self._conn is not None
+        path = "/rpc/" + quote(command, safe="-._~")
+        headers = {
+            "Content-Type": "application/json; charset=utf-8",
+            "Connection": "keep-alive",
+        }
+        self._conn.request("POST", path, body=body.encode("utf-8"), headers=headers)
+        resp = self._conn.getresponse()
+        raw = resp.read()
+        status = resp.status
+        text = raw.decode("utf-8", errors="replace")
+        if resp.will_close or status != 200:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+            self._conn = http.client.HTTPConnection(self._host, self._port, timeout=self.timeout_seconds)
+        return status, text
+
+    def request(self, command: str, body: str) -> Tuple[int, str]:
+        """发送 RPC；连接断开时自动重启 serve 并重试一次；超时抛 _ServeTimeout。"""
+        with self._lock:
+            try:
+                return self._send_locked(command, body)
+            except (TimeoutError, socket.timeout) as exc:
+                self._terminate_locked()
+                raise _ServeTimeout(str(exc)) from exc
+            except (http.client.HTTPException, OSError) as first_exc:
+                self._debug("serve_restart", {"error": str(first_exc)})
+                self._terminate_locked()
+                try:
+                    self._start_locked()
+                    return self._send_locked(command, body)
+                except (TimeoutError, socket.timeout) as exc:
+                    self._terminate_locked()
+                    raise _ServeTimeout(str(exc)) from exc
+                except Exception as exc:
+                    self._terminate_locked()
+                    raise RuntimeError(f"serve restart failed: {exc}") from first_exc
+
+    def close(self) -> None:
+        with self._lock:
+            self._terminate_locked()
+
+
+_serve_clients_lock = threading.Lock()
+_serve_clients: set = set()
+_serve_signal_lock = threading.Lock()
+_serve_signal_installed = False
+_previous_signal_handlers: Dict[int, Any] = {}
+
+
+def _shutdown_all_serve_clients() -> None:
+    with _serve_clients_lock:
+        clients = list(_serve_clients)
+        _serve_clients.clear()
+    for client in clients:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+def install_serve_signal_handlers() -> None:
+    """在主进程收到 SIGTERM / SIGINT / SIGBREAK 时回收常驻 ebook-core 子进程。"""
+    global _serve_signal_installed
+    if threading.current_thread() is not threading.main_thread():
+        return
+    with _serve_signal_lock:
+        if _serve_signal_installed:
+            return
+        for name in ("SIGTERM", "SIGINT", "SIGBREAK"):
+            sig = getattr(signal, name, None)
+            if sig is None:
+                continue
+            try:
+                previous = signal.getsignal(sig)
+            except (ValueError, OSError):
+                continue
+            if getattr(previous, "_ariadne_serve_cleanup", False):
+                continue
+            _previous_signal_handlers[sig] = previous
+
+            def _handler(signum, frame, _sig=sig):
+                _shutdown_all_serve_clients()
+                prev_handler = _previous_signal_handlers.get(_sig)
+                if callable(prev_handler):
+                    return prev_handler(signum, frame)
+                if _sig == getattr(signal, "SIGINT", None):
+                    raise KeyboardInterrupt
+                raise SystemExit(0)
+
+            _handler._ariadne_serve_cleanup = True
+            try:
+                signal.signal(sig, _handler)
+            except (ValueError, OSError, RuntimeError):
+                continue
+        _serve_signal_installed = True
+
+
+atexit.register(_shutdown_all_serve_clients)
+
+
 def create_library_service(
     library_root: Optional[Union[str, Path]] = None,
     *,
@@ -638,7 +880,61 @@ def create_library_service(
         "clock": clock if clock is not None else time.monotonic,
         "_chapter_read_throttle": {},
         "_hook_errors": [],
+        # 优先使用常驻 serve（持久 HTTP Session）；注入 runner 时走 CLI 以便测试隔离
+        "serve_enabled": runner is None and engine.exists(),
+        "serve_client": None,
+        "_serve_skip_until": 0.0,
+        "_serve_init_lock": threading.Lock(),
+        "_meta_ro_conn": None,
+        "_meta_ro_path": "",
+        "_meta_ro_lock": threading.RLock(),
     }
+
+    def _meta_ro_conn() -> sqlite3.Connection:
+        """复用只读 sqlite3 连接（mode=ro），避免高频封面/状态请求重复打开数据库。"""
+        db_path = state["paths"].metadata_db
+        with state["_meta_ro_lock"]:
+            conn = state.get("_meta_ro_conn")
+            path_key = str(db_path)
+            if conn is not None and state.get("_meta_ro_path") == path_key:
+                return conn
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                state["_meta_ro_conn"] = None
+            conn = sqlite3.connect(
+                f"{db_path.resolve().as_uri()}?mode=ro",
+                uri=True,
+                timeout=2.0,
+                check_same_thread=False,
+            )
+            conn.row_factory = sqlite3.Row
+            state["_meta_ro_conn"] = conn
+            state["_meta_ro_path"] = path_key
+            return conn
+
+    def _get_serve_client() -> Optional[_ServeClient]:
+        if not state.get("serve_enabled"):
+            return None
+        client = state.get("serve_client")
+        if client is not None:
+            return client
+        with state["_serve_init_lock"]:
+            client = state.get("serve_client")
+            if client is not None:
+                return client
+            candidate = _ServeClient(
+                engine, root, state["timeout_seconds"],
+                on_debug=state.get("on_debug"), log=state.get("log"),
+            )
+            candidate.request("version", "{}")  # 预热并验证常驻服务可用
+            install_serve_signal_handlers()
+            state["serve_client"] = candidate
+            with _serve_clients_lock:
+                _serve_clients.add(candidate)
+            return candidate
 
     def _debug(action: str, detail: Any) -> None:
         cb = state.get("on_debug")
@@ -681,33 +977,59 @@ def create_library_service(
         state["calls"] += 1
         _debug("invoke", {"command": command, "argv": argv})
 
-        runner: RunnerFn = state["runner"]
-        try:
-            result = runner(argv, stdin_text)
-        except FileNotFoundError as exc:
-            _log("library_service", "ERROR", f"engine missing: {engine_path}")
-            return Err(EngineError(
-                "E_ENGINE_MISSING",
-                f"ebook-core not found: {engine_path}",
-                {"engine_path": str(engine_path), "error": str(exc)},
-                127,
-            ))
-        except subprocess.TimeoutExpired:
-            _log("library_service", "ERROR", f"engine timeout: {command}")
-            return Err(EngineError(
-                "E_ENGINE_TIMEOUT",
-                f"ebook-core timed out after {state['timeout_seconds']}s",
-                {"command": command, "timeout_seconds": state["timeout_seconds"]},
-                124,
-            ))
-        except OSError as exc:
-            _log("library_service", "ERROR", f"engine exec failed: {exc}")
-            return Err(EngineError(
-                "E_ENGINE_EXEC",
-                f"failed to start ebook-core: {exc}",
-                {"engine_path": str(engine_path), "error": str(exc)},
-                126,
-            ))
+        result: Optional[RunnerResult] = None
+        if state.get("serve_enabled") and time.monotonic() >= float(state.get("_serve_skip_until", 0.0)):
+            try:
+                serve_client = _get_serve_client()
+                if serve_client is not None:
+                    status, body = serve_client.request(command, stdin_text)
+                    result = RunnerResult(
+                        returncode=0 if status == 200 else 1,
+                        stdout=body,
+                        stderr="",
+                    )
+                    _debug("invoke_serve", {"command": command, "addr": serve_client.addr, "status": status})
+            except _ServeTimeout:
+                _log("library_service", "ERROR", f"serve timeout: {command}")
+                return Err(EngineError(
+                    "E_ENGINE_TIMEOUT",
+                    f"ebook-core serve timed out after {state['timeout_seconds']}s",
+                    {"command": command, "timeout_seconds": state["timeout_seconds"]},
+                    124,
+                ))
+            except Exception as exc:
+                _log("library_service", "WARN", f"serve unavailable, fallback to CLI: {exc}")
+                state["_serve_skip_until"] = time.monotonic() + 3.0
+                result = None
+
+        if result is None:
+            runner: RunnerFn = state["runner"]
+            try:
+                result = runner(argv, stdin_text)
+            except FileNotFoundError as exc:
+                _log("library_service", "ERROR", f"engine missing: {engine_path}")
+                return Err(EngineError(
+                    "E_ENGINE_MISSING",
+                    f"ebook-core not found: {engine_path}",
+                    {"engine_path": str(engine_path), "error": str(exc)},
+                    127,
+                ))
+            except subprocess.TimeoutExpired:
+                _log("library_service", "ERROR", f"engine timeout: {command}")
+                return Err(EngineError(
+                    "E_ENGINE_TIMEOUT",
+                    f"ebook-core timed out after {state['timeout_seconds']}s",
+                    {"command": command, "timeout_seconds": state["timeout_seconds"]},
+                    124,
+                ))
+            except OSError as exc:
+                _log("library_service", "ERROR", f"engine exec failed: {exc}")
+                return Err(EngineError(
+                    "E_ENGINE_EXEC",
+                    f"failed to start ebook-core: {exc}",
+                    {"engine_path": str(engine_path), "error": str(exc)},
+                    126,
+                ))
 
         if not isinstance(result, RunnerResult):
             return Err(EngineError(
@@ -1021,12 +1343,10 @@ def create_library_service(
         db_path = state["paths"].metadata_db
         if db_path.exists():
             try:
-                conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=2.0)
-                try:
+                with state["_meta_ro_lock"]:
+                    conn = _meta_ro_conn()
                     books = int(conn.execute("SELECT COUNT(*) FROM books").fetchone()[0] or 0)
                     formats = int(conn.execute("SELECT COUNT(*) FROM formats").fetchone()[0] or 0)
-                finally:
-                    conn.close()
             except sqlite3.Error as exc:
                 _log("library_service", "WARN", f"status read failed: {exc}")
         return Ok({
@@ -1036,6 +1356,54 @@ def create_library_service(
             "books": books,
             "formats": formats,
         })
+
+    def cover_lookup(book_id: int, size: str = "full") -> Result[Dict[str, Any], EngineError]:
+        """只读 sqlite3 查询封面路径（不启动/调用 ebook-core 进程）。"""
+        if isinstance(book_id, bool) or not isinstance(book_id, int) or book_id <= 0:
+            return Err(EngineError("E_INVALID_INPUT", "book_id must be positive", {"book_id": book_id}))
+        wanted_size = str(size or "full").strip().lower()
+        if wanted_size not in ("full", "thumb"):
+            return Err(EngineError("E_INVALID_INPUT", "size must be full or thumb", {"size": size}))
+        db_path = state["paths"].metadata_db
+        if not db_path.exists():
+            return Err(EngineError("E_NOT_FOUND", "book not found", {"book_id": book_id}))
+        try:
+            with state["_meta_ro_lock"]:
+                conn = _meta_ro_conn()
+                row = conn.execute("SELECT path, cover FROM books WHERE id = ?", (book_id,)).fetchone()
+        except sqlite3.Error as exc:
+            return Err(EngineError("E_DB", f"failed to read cover metadata: {exc}", {}))
+        if row is None:
+            return Err(EngineError("E_NOT_FOUND", "book not found", {"book_id": book_id}))
+        rel_path = str(row["path"] or "").strip()
+        cover_file = str(row["cover"] or "").strip()
+        if not rel_path:
+            return Err(EngineError("E_NOT_FOUND", "cover not found", {"book_id": book_id}))
+        chosen = cover_file
+        if wanted_size == "thumb":
+            thumb_path = state["paths"].books_dir / rel_path / "thumb.jpg"
+            if thumb_path.is_file():
+                chosen = "thumb.jpg"
+        if not chosen:
+            return Err(EngineError("E_NOT_FOUND", "cover not found", {"book_id": book_id}))
+        return Ok({"path": rel_path, "cover_file": chosen})
+
+    def close() -> None:
+        client = state.get("serve_client")
+        if client is not None:
+            try:
+                client.close()
+            finally:
+                state["serve_client"] = None
+                with _serve_clients_lock:
+                    _serve_clients.discard(client)
+        conn = state.get("_meta_ro_conn")
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+            state["_meta_ro_conn"] = None
 
     # ---- library-user.db 操作 ----
 
@@ -1648,6 +2016,8 @@ def create_library_service(
         convert=convert,
         scrape=scrape,
         status=status,
+        cover_lookup=cover_lookup,
+        close=close,
         get_progress=get_progress,
         save_progress=save_progress,
         list_annotations=list_annotations,

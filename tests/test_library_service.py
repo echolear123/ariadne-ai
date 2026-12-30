@@ -202,6 +202,36 @@ def test_user_db_progress_and_annotations(tmp_path):
     assert service.get_progress(1, "EPUB", "alice").value["cfi"] == ""
 
 
+def test_cover_lookup_reads_sqlite_without_engine(tmp_path):
+    lib_root = tmp_path / "library"
+    book_dir = lib_root / "books" / "Author A" / "书 (1)"
+    book_dir.mkdir(parents=True)
+    (book_dir / "cover.jpg").write_bytes(b"FULL-COVER")
+    (book_dir / "thumb.jpg").write_bytes(b"THUMB-COVER")
+    conn = sqlite3.connect(str(lib_root / "metadata.db"))
+    conn.execute("CREATE TABLE books (id INTEGER PRIMARY KEY, path TEXT, cover TEXT)")
+    conn.execute("INSERT INTO books(id, path, cover) VALUES (1, ?, ?)", ("Author A/书 (1)", "cover.jpg"))
+    conn.commit()
+    conn.close()
+
+    def forbidden_runner(argv, stdin_text):
+        raise AssertionError("cover_lookup must not invoke ebook-core or runner")
+
+    service = make_service(tmp_path, CommandRunner(handler=forbidden_runner))
+
+    thumb = service.cover_lookup(1, "thumb")
+    assert isinstance(thumb, Ok)
+    assert thumb.value == {"path": "Author A/书 (1)", "cover_file": "thumb.jpg"}
+    full = service.cover_lookup(1, "full")
+    assert isinstance(full, Ok) and full.value["cover_file"] == "cover.jpg"
+    missing = service.cover_lookup(999, "thumb")
+    assert isinstance(missing, Err) and missing.error.code == "E_NOT_FOUND"
+    bad_size = service.cover_lookup(1, "large")
+    assert isinstance(bad_size, Err) and bad_size.error.code == "E_INVALID_INPUT"
+    assert service._state["calls"] == 0
+    service.close()
+
+
 # ============================================================
 # Hook 注册、同步派发、节流与失败隔离
 # ============================================================

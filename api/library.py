@@ -9,6 +9,7 @@ import base64
 import hashlib
 import json
 import mimetypes
+import sqlite3
 import uuid
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -334,24 +335,53 @@ def library_delete_book(book_id: int):
 # 文件 / 封面 / 资源
 # ============================================================
 
+def _cover_lookup_readonly(service, book_id: int, size: str):
+    """封面路径查询：优先复用 service.cover_lookup（只读 sqlite），绝不调用 ebook-core。"""
+    fn = getattr(service, "cover_lookup", None)
+    if callable(fn):
+        return fn(book_id, size)
+    db_path = Path(_books_root(service)).parent / "metadata.db"
+    if not db_path.exists():
+        return Err(EngineError("E_NOT_FOUND", "book not found", {"book_id": book_id}))
+    try:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, timeout=2.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            row = conn.execute("SELECT path, cover FROM books WHERE id = ?", (book_id,)).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        return Err(EngineError("E_DB", f"failed to read cover metadata: {exc}", {}))
+    if row is None:
+        return Err(EngineError("E_NOT_FOUND", "book not found", {"book_id": book_id}))
+    rel_path = str(row["path"] or "").strip()
+    chosen = str(row["cover"] or "").strip()
+    if not rel_path:
+        return Err(EngineError("E_NOT_FOUND", "cover not found", {"book_id": book_id}))
+    if size == "thumb":
+        candidate = Path(_books_root(service)) / rel_path / "thumb.jpg"
+        if candidate.is_file():
+            chosen = "thumb.jpg"
+    if not chosen:
+        return Err(EngineError("E_NOT_FOUND", "cover not found", {"book_id": book_id}))
+    return Ok({"path": rel_path, "cover_file": chosen})
+
+
 @bp.route("/api/library/books/<int:book_id>/cover", methods=["GET"])
 def library_cover(book_id: int):
     size = (request.args.get("size") or "full").strip().lower()
     if size not in ("full", "thumb"):
         return _error_json("E_INVALID_INPUT", "size must be full or thumb", {"size": size})
     service = get_library_service()
-    book, err = _book_or_error(book_id)
-    if err:
-        return err
-    cover_file = str(book.get("cover_file") or book.get("cover") or "")
-    if not cover_file:
+    lookup = _cover_lookup_readonly(service, book_id, size)
+    if isinstance(lookup, Err):
+        return _result_response(lookup)
+    record = lookup.value or {}
+    chosen = str(record.get("cover_file") or "")
+    rel_path = str(record.get("path") or "")
+    if not chosen or not rel_path:
         return _error_json("E_NOT_FOUND", "cover not found", {"book_id": book_id})
-    chosen = cover_file
-    if size == "thumb":
-        thumb_path = _safe_book_file(book, "thumb.jpg", service)
-        if thumb_path is not None and thumb_path.is_file():
-            chosen = "thumb.jpg"
-    path = _safe_book_file(book, chosen, service)
+    path = _safe_book_file({"path": rel_path}, chosen, service)
     if path is None or not path.is_file():
         return _error_json("E_NOT_FOUND", "cover not found", {"book_id": book_id})
     data = path.read_bytes()

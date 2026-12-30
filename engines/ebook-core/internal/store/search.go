@@ -301,12 +301,13 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 		rows.Close()
 	}
 
-	items := make([]SearchHit, 0, len(pageIDs))
-	for _, id := range pageIDs {
-		detail, derr := loadBookDetail(tx, id)
-		if derr != nil {
-			return SearchResult{}, derr
-		}
+	details, derr := loadBookDetailsBatch(tx, pageIDs)
+	if derr != nil {
+		return SearchResult{}, derr
+	}
+	items := make([]SearchHit, 0, len(details))
+	for i, detail := range details {
+		id := pageIDs[i]
 		hit := SearchHit{Book: detail.BookSummary}
 		if hasText {
 			if snip := s.bestSnippet(id, rawTextQueries); snip != "" {

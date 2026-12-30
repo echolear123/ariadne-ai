@@ -679,14 +679,32 @@ function libraryAssetUrl(bookId, href) {
   return `${API_BASE}/library/books/${encodeURIComponent(bookId)}/resources/${segments.join('/')}`
 }
 
-export async function fetchLibraryCover(bookId, size = 'full') {
-  const res = await fetch(`${API_BASE}/library/books/${encodeURIComponent(bookId)}/cover?size=${encodeURIComponent(size)}`, {
-    headers: libraryHeaders(),
+const libraryCoverCache = new Map()
+
+export function invalidateLibraryCover(bookId) {
+  const prefix = `${bookId}:`
+  for (const key of Array.from(libraryCoverCache.keys())) {
+    if (key.startsWith(prefix)) libraryCoverCache.delete(key)
+  }
+}
+
+export function fetchLibraryCover(bookId, size = 'full') {
+  const key = `${bookId}:${size}`
+  if (libraryCoverCache.has(key)) return libraryCoverCache.get(key)
+  const promise = (async () => {
+    const res = await fetch(`${API_BASE}/library/books/${encodeURIComponent(bookId)}/cover?size=${encodeURIComponent(size)}`, {
+      headers: libraryHeaders(),
+    })
+    if (res.status === 404) return null
+    if (!res.ok) throw await readError(res, '封面加载失败')
+    const blob = await res.blob()
+    return URL.createObjectURL(blob)
+  })().catch((err) => {
+    libraryCoverCache.delete(key)
+    throw err
   })
-  if (res.status === 404) return null
-  if (!res.ok) throw await readError(res, '封面加载失败')
-  const blob = await res.blob()
-  return URL.createObjectURL(blob)
+  libraryCoverCache.set(key, promise)
+  return promise
 }
 
 export async function fetchLibraryResource(bookId, href, format = '') {
